@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import src.marketplaces.opisto.client as oc
+from vo_tools import formato
 from vo_tools.opisto import service
 from vo_tools.opisto.service import ClasifEnvioOpisto
 from vo_tools.ui.lote import PantallaLote
@@ -37,14 +38,14 @@ class OpistoFacturasWidget(PantallaLote):
         return True
 
     def fila(self, p: oc.PedidoLigero) -> tuple[list[str], str, str]:
-        return ([p.id, p.cliente, "", p.fecha, f"{p.total} €", ""],
+        return ([p.id, p.cliente, "", formato.fecha(p.fecha), formato.importe(p.total), ""],
                 "Pendiente de subir", "ok")
 
     def lotes(self, pendientes: list) -> list[tuple[str, list]]:
         return [("FACTURAS OPISTO", pendientes)]
 
     def linea_confirmacion(self, p: oc.PedidoLigero) -> str:
-        return f"{p.id}  {p.cliente}  {p.total} €"
+        return f"{p.id}  {p.cliente}  {formato.importe(p.total)}"
 
     def aviso_confirmacion(self, nombre_lote: str) -> str:
         return "Se sube la factura y el pedido queda tramitado en Opisto real."
