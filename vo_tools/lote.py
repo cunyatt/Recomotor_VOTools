@@ -16,6 +16,7 @@ ESTADO_OK = "OK"
 ESTADO_NO_VERIFICADO = "NO_VERIFICADO"
 ESTADO_ERROR = "ERROR"
 ESTADO_SIMULADO = "SIMULADO"
+ESTADO_OMITIDO = "OMITIDO"  # no se ha llegado a procesar (lote detenido); se puede reintentar
 
 
 class ConfirmacionRequeridaError(RuntimeError):

@@ -200,6 +200,63 @@ def cmd_marcar_enviado(pedido_str: str, casse_id_arg: str | None, dry_run: bool)
         return 0
 
 
+@dataclass
+class _ClasifOpisto:
+    """Un pedido d'Opisto pendent de marcar (enviat o cancel·lat). Només lectura."""
+    pedido: oc.PedidoLigero
+    modo: str  # "enviar" | "cancelar" | "sin_seguimiento" | "fallo"
+    datos: dict = field(default_factory=dict)
+    aviso: str = ""
+    error: str = ""
+
+
+def _clasificar_envio_opisto(sesion_op: oc.SesionOpisto, sesion_vo: vc.SesionVO,
+                             cli: httpx.Client, casse_id: int,
+                             p: oc.PedidoLigero) -> _ClasifOpisto:
+    """Decideix què cal fer amb UN pedido d'Opisto no enviat. Mai escriu res.
+    Extret de cmd_listar_por_enviar (03/11/2026) perquè l'app VOTools decideixi
+    exactament igual que la consola."""
+    if p.statut == "Remboursement":
+        datos_vo = _buscar_seguimiento_en_vo(sesion_vo, cli, int(p.id))
+        id_ref = (datos_vo or {}).get("id_referencia_plataforma", "")
+        return _ClasifOpisto(p, "cancelar",
+                             {"cancelado": True, "id_referencia_plataforma": id_ref})
+
+    try:
+        commande = oc.get_commande(sesion_op, cli, int(p.id), casse_id)
+    except Exception as e:  # noqa: BLE001
+        return _ClasifOpisto(p, "fallo", error=f"error al consultar ({e})")
+    datos_envio = oc.extraer_datos_envio(commande)
+    oc.liberar_commande_silencioso(sesion_op, cli, int(p.id))
+    if not datos_envio:
+        datos_envio = _buscar_seguimiento_en_vo(sesion_vo, cli, int(p.id))
+    if datos_envio:
+        if datos_envio.get("cancelado"):
+            return _ClasifOpisto(p, "cancelar", datos_envio)
+        return _ClasifOpisto(p, "enviar", datos_envio)
+    return _ClasifOpisto(p, "sin_seguimiento",
+                         aviso=_almacen_estado_txt(sesion_vo, cli, str(p.id)))
+
+
+def _actualizar_estado_opisto(cli: httpx.Client, token: str, c: _ClasifOpisto) -> None:
+    """Escriu a Opisto l'estat d'UN pedido JA CONFIRMAT: enviat (3) amb
+    transportista i seguiment, o cancel·lat (5). Llença SesionOpistoError."""
+    if c.modo == "cancelar":
+        oc.actualizar_estado_enviado_pro(
+            cli, token, int(c.pedido.id),
+            external_id=c.datos["id_referencia_plataforma"],
+            carrier_name="",
+            tracking_number="",
+            shipping_status=5)
+        return
+    oc.actualizar_estado_enviado_pro(
+        cli, token, int(c.pedido.id),
+        external_id=c.datos["id_referencia_plataforma"],
+        carrier_name=c.datos["transportista"],
+        tracking_number=c.datos["num_seguimiento"],
+        shipping_status=3)
+
+
 def cmd_listar_por_enviar(casse_id_arg: str | None, limite: int | None,
                           marcar_todos: bool = False) -> int:
     sesion_op = oc.SesionOpisto()
@@ -214,35 +271,20 @@ def cmd_listar_por_enviar(casse_id_arg: str | None, limite: int | None,
             print(f"(limitando el escaneo de detalle a los primeros {limite} — usa "
                   "--limite para ampliarlo, o sin --limite para escanearlos todos)")
 
-        listos: list[tuple] = []
-        cancelar: list[tuple] = []
-        sin_seguimiento: list[tuple] = []
+        listos: list[_ClasifOpisto] = []
+        cancelar: list[_ClasifOpisto] = []
+        sin_seguimiento: list[_ClasifOpisto] = []
         for i, p in enumerate(candidatos, 1):
             print(f"  [{i}/{len(candidatos)}] consultando pedido {p.id}...  ", end="\r")
-
-            if p.statut == "Remboursement":
-                datos_vo = _buscar_seguimiento_en_vo(sesion_vo, cli, int(p.id))
-                id_ref = (datos_vo or {}).get("id_referencia_plataforma", "")
-                cancelar.append((p, {"cancelado": True, "id_referencia_plataforma": id_ref}))
-                continue
-
-            try:
-                commande = oc.get_commande(sesion_op, cli, int(p.id), casse_id)
-            except Exception as e:  # noqa: BLE001
-                print(f"\n  {p.id}: error al consultar ({e}), se omite")
-                continue
-            datos_envio = oc.extraer_datos_envio(commande)
-            oc.liberar_commande_silencioso(sesion_op, cli, int(p.id))
-            if not datos_envio:
-                datos_envio = _buscar_seguimiento_en_vo(sesion_vo, cli, int(p.id))
-            if datos_envio:
-                if datos_envio.get("cancelado"):
-                    cancelar.append((p, datos_envio))
-                else:
-                    listos.append((p, datos_envio))
+            c = _clasificar_envio_opisto(sesion_op, sesion_vo, cli, casse_id, p)
+            if c.modo == "fallo":
+                print(f"\n  {p.id}: {c.error}, se omite")
+            elif c.modo == "cancelar":
+                cancelar.append(c)
+            elif c.modo == "enviar":
+                listos.append(c)
             else:
-                estado_almacen = _almacen_estado_txt(sesion_vo, cli, str(p.id))
-                sin_seguimiento.append((p, estado_almacen))
+                sin_seguimiento.append(c)
         print(" " * 60, end="\r")
 
     if not listos and not cancelar and not sin_seguimiento:
@@ -253,21 +295,21 @@ def cmd_listar_por_enviar(casse_id_arg: str | None, limite: int | None,
     if sin_seguimiento:
         print(f"\n{len(sin_seguimiento)} pedido(s) SIN seguimiento en VO todavía "
               "(estado en Almacén, para revisar):\n")
-        for p, estado_almacen in sin_seguimiento:
-            print(f"  {p.id}  {p.cliente:<30}  {estado_almacen}")
+        for c in sin_seguimiento:
+            print(f"  {c.pedido.id}  {c.pedido.cliente:<30}  {c.aviso}")
 
     if listos:
         print(f"\n{len(listos)} pedido(s) con seguimiento cargado, listos para marcar "
               "como ENVIADO:\n")
-        for p, datos in listos:
-            print(f"  {p.id}  {p.cliente:<30}  {datos['transportista']:<15}"
-                  f"  {datos['num_seguimiento']}")
+        for c in listos:
+            print(f"  {c.pedido.id}  {c.pedido.cliente:<30}  {c.datos['transportista']:<15}"
+                  f"  {c.datos['num_seguimiento']}")
 
     if cancelar:
         print(f"\n{len(cancelar)} pedido(s) reembolsados en VO — se marcarán como "
               "CANCELADO en Opisto:\n")
-        for p, _ in cancelar:
-            print(f"  {p.id}  {p.cliente}")
+        for c in cancelar:
+            print(f"  {c.pedido.id}  {c.pedido.cliente}")
 
     if not marcar_todos:
         print("\nUsa la opción 5 del menú para marcar uno, o la opción 4 ya incluye "
@@ -293,36 +335,26 @@ def cmd_listar_por_enviar(casse_id_arg: str | None, limite: int | None,
 
         ok: list[str] = []
         fallos: list[str] = []
-        for i, (p, datos) in enumerate(listos, 1):
-            print(f"  [{i}/{len(listos)}] Pedido {p.id} — {datos['transportista']}"
-                  f" {datos['num_seguimiento']}...")
+        for i, c in enumerate(listos, 1):
+            print(f"  [{i}/{len(listos)}] Pedido {c.pedido.id} — {c.datos['transportista']}"
+                  f" {c.datos['num_seguimiento']}...")
             try:
-                oc.actualizar_estado_enviado_pro(
-                    cli, token, int(p.id),
-                    external_id=datos["id_referencia_plataforma"],
-                    carrier_name=datos["transportista"],
-                    tracking_number=datos["num_seguimiento"],
-                    shipping_status=3)
+                _actualizar_estado_opisto(cli, token, c)
                 print(f"    ✔ OK")
-                ok.append(p.id)
+                ok.append(c.pedido.id)
             except oc.SesionOpistoError as e:
                 print(f"    ⚠ ERROR: {e}")
-                fallos.append(p.id)
+                fallos.append(c.pedido.id)
 
-        for i, (p, datos) in enumerate(cancelar, 1):
-            print(f"  [C{i}/{len(cancelar)}] Pedido {p.id} — CANCELAR...")
+        for i, c in enumerate(cancelar, 1):
+            print(f"  [C{i}/{len(cancelar)}] Pedido {c.pedido.id} — CANCELAR...")
             try:
-                oc.actualizar_estado_enviado_pro(
-                    cli, token, int(p.id),
-                    external_id=datos["id_referencia_plataforma"],
-                    carrier_name="",
-                    tracking_number="",
-                    shipping_status=5)
+                _actualizar_estado_opisto(cli, token, c)
                 print(f"    ✔ OK (cancelado)")
-                ok.append(p.id)
+                ok.append(c.pedido.id)
             except oc.SesionOpistoError as e:
                 print(f"    ⚠ ERROR: {e}")
-                fallos.append(p.id)
+                fallos.append(c.pedido.id)
 
     print(f"\n{'=' * 50}")
     print(f"{len(ok)} pedido(s) procesados ({len(listos)} enviados, {len(cancelar)} cancelados).")
@@ -689,6 +721,185 @@ class _Clasif:
     error: str = ""
 
 
+def _clasificar_ec(sesion_vo: vc.SesionVO, cli_vo: httpx.Client,
+                   sesion_ec: ec.SesionEcooparts, cli_ec,
+                   ped_base: ec.PedidoEcooparts) -> _Clasif:
+    """Classifica UN pedido Pagado d'Ecooparts (enviament, rotura o revisar).
+    Mai escriu res. Extret de cmd_procesar_pendientes_ecooparts (03/11/2026)
+    perquè l'app VOTools decideixi exactament igual que la consola."""
+    cp = ped_base.codigo_pedido
+    try:
+        # 1. Venta VO
+        try:
+            data_vo = vc.buscar_ventas_por_pedido(sesion_vo, cli_vo, cp)
+            ventas_vo = vc.lista_desde_respuesta(data_vo)
+        except Exception as e:  # noqa: BLE001
+            return _Clasif(cp, mode="fallo", error=f"CRM: {e}")
+        if not ventas_vo:
+            return _Clasif(cp, mode="avisar", aviso="no trobada al CRM")
+        venta = ventas_vo[0]
+
+        # 2. Mode
+        try:
+            mode, codis_cancelats = _decidir_mode_ecooparts(sesion_vo, cli_vo, venta, cp)
+        except AlternativaExistenteError as e:
+            return _Clasif(cp, mode="avisar", aviso=f"alternativa existent — {e}")
+        except RoturaInconsistentError as e:
+            return _Clasif(cp, mode="avisar", aviso=f"dades inconsistents — {e}")
+
+        # 3. VPE
+        ped = ped_base
+        try:
+            vpe = ec.obtener_piezas_vpe(sesion_ec, cli_ec, ped.idpedido)
+            ped.extra["piezas"] = vpe.piezas
+            ped.extra["vpe"] = vpe
+        except Exception:  # noqa: BLE001
+            pass
+        piezas_ec = ped.extra.get("piezas") or {}
+
+        # 4. Tracking
+        transportista = tracking = tracking_url = ""
+        transportista_id: int | None = None
+        if mode in ("enviado_normal", "rotura_parcial"):
+            datos = vc.obtener_seguimiento_venta(sesion_vo, cli_vo, venta)
+            if not datos:
+                estado_almacen = _almacen_estado_txt(sesion_vo, cli_vo, cp)
+                return _Clasif(cp, mode="avisar",
+                               aviso=f"sense seguiment al CRM — {estado_almacen}")
+            transportista_id = datos.get("transportista_id")
+            tracking = datos["num_seguimiento"]
+            transportista = (_TRANSPORTISTA_EC.get(transportista_id, "")
+                             if transportista_id else "")
+            if not transportista:
+                return _Clasif(cp, mode="avisar",
+                               aviso=f"transportista desconegut (id={transportista_id})")
+            tracking_url = (ec.tracking_url_per_id(transportista_id, tracking)
+                            if transportista_id
+                            else ec.tracking_url_per_transportista(transportista, tracking))
+
+        # 5. idvend per rotures
+        idvend_per_codi: dict[str, str] = {}
+        if mode in ("rotura_total", "rotura_parcial"):
+            codis_sense_id = [c for c in codis_cancelats if c not in piezas_ec]
+            if codis_sense_id:
+                return _Clasif(cp, mode="avisar",
+                               aviso=f"sense id_producto a VPE: {', '.join(codis_sense_id)}")
+            for codi in codis_cancelats:
+                try:
+                    idvend_per_codi[codi] = ec.obtener_idvend(
+                        sesion_ec, cli_ec, cp, piezas_ec[codi])
+                except ec.EcoopartsError as e:
+                    return _Clasif(cp, mode="fallo", error=f"idvend error per {codi}: {e}")
+
+        return _Clasif(
+            codigo_pedido=cp, pedido_ec=ped, mode=mode,
+            codis_cancelats=codis_cancelats, piezas_ec=piezas_ec,
+            idvend_per_codi=idvend_per_codi, transportista=transportista,
+            tracking=tracking, tracking_url=tracking_url,
+            transportista_id=transportista_id,
+        )
+    except Exception as e:  # noqa: BLE001
+        return _Clasif(cp, mode="fallo", error=str(e))
+
+
+def _ejecutar_envio_ec(sesion_ec: ec.SesionEcooparts, cli_ec,
+                       sesion_vo: vc.SesionVO, cli_vo: httpx.Client,
+                       c: _Clasif, *, origen: str = "") -> tuple[str, str]:
+    """Executa UN enviament JA CONFIRMAT (enviado_normal o rotura_parcial).
+
+    Ordre garantit: a la rotura parcial, primer es cancel·len les peces; al normal,
+    PRIMER la factura i DESPRÉS el seguiment (mai a les cancel·lacions ni a la
+    parcial: aquestes no són enviado_normal). Audita OK/ERROR. Retorna
+    (msg_factura, avís_final); llença si l'enviament falla.
+    Extret de cmd_procesar_pendientes_ecooparts (03/11/2026) per compartir-lo
+    amb l'app VOTools."""
+    extra = {"origen": origen} if origen else {}
+    try:
+        if c.mode == "rotura_parcial":
+            for codi in c.codis_cancelats:
+                ec.marcar_rotura_stock(
+                    sesion_ec, cli_ec, c.pedido_ec.idpedido,
+                    c.piezas_ec[codi], c.idvend_per_codi[codi])
+        msg_factura, factura_pujada = "", False
+        if c.mode == "enviado_normal":
+            # PRIMER la factura, DESPRÉS el seguiment.
+            msg_factura, factura_pujada = _subir_factura_antes_envio(
+                sesion_ec, cli_ec, sesion_vo, cli_vo,
+                c.codigo_pedido, c.pedido_ec.idpedido)
+        ec.marcar_enviado(sesion_ec, cli_ec, c.pedido_ec.idpedido,
+                           c.transportista, c.tracking,
+                           tracking_url=c.tracking_url)
+        _audit_log({"accio": c.mode, "pedido": c.codigo_pedido, "resultat": "OK", **extra})
+    except Exception as e:  # noqa: BLE001
+        _audit_log({"accio": c.mode, "pedido": c.codigo_pedido,
+                    "resultat": "ERROR", "error": str(e), **extra})
+        raise
+    avis = ""
+    if c.mode == "enviado_normal":
+        avis = _comprovar_final(sesion_ec, cli_ec, c.pedido_ec.idpedido,
+                                c.tracking, factura_pujada)
+    return msg_factura, avis
+
+
+def _ejecutar_rotura_total_ec(sesion_ec: ec.SesionEcooparts, cli_ec, c: _Clasif,
+                              *, origen: str = "") -> list[tuple[str, str]]:
+    """Executa UNA rotura total JA CONFIRMADA (IRREVERSIBLE): cancel·la cada peça i,
+    si totes han anat bé, deixa el pedido sense transport. Audita. Retorna les
+    peces amb error [(codi, motiu)] — buida si tot OK; llença si falla la resta.
+    Extret de cmd_procesar_pendientes_ecooparts (03/11/2026)."""
+    extra = {"origen": origen} if origen else {}
+    try:
+        peces_ok: list[str] = []
+        peces_err: list[tuple[str, str]] = []
+        for codi in c.codis_cancelats:
+            try:
+                ec.marcar_rotura_stock(
+                    sesion_ec, cli_ec, c.pedido_ec.idpedido,
+                    c.piezas_ec[codi], c.idvend_per_codi[codi])
+                peces_ok.append(codi)
+            except ec.RoturaStockError as e:
+                peces_err.append((codi, str(e)))
+        if peces_err:
+            _audit_log({"accio": "rotura_total", "pedido": c.codigo_pedido,
+                        "peces_ok": peces_ok, "peces_err": [codi for codi, _ in peces_err],
+                        "resultat": "ERROR_PARCIAL", **extra})
+            return peces_err
+        _vpe = c.pedido_ec.extra.get("vpe")
+        ec.marcar_sin_transporte(
+            sesion_ec, cli_ec, c.pedido_ec.idpedido, c.pedido_ec.idestado,
+            transportista_actual=_vpe.transportista if _vpe else "",
+            tracking_actual=_vpe.tracking if _vpe else "")
+        _audit_log({"accio": "rotura_total", "pedido": c.codigo_pedido,
+                    "peces_ok": peces_ok, "resultat": "OK", **extra})
+        return []
+    except Exception as e:  # noqa: BLE001
+        _audit_log({"accio": "rotura_total", "pedido": c.codigo_pedido,
+                    "resultat": "ERROR", "error": str(e), **extra})
+        raise
+
+
+def _dry_run_ec(sesion_ec: ec.SesionEcooparts, cli_ec, c: _Clasif) -> None:
+    """Imprimeix el que es faria amb UN pedido classificat, sense escriure res."""
+    if c.mode in ("rotura_parcial", "rotura_total"):
+        for codi in c.codis_cancelats:
+            ec.marcar_rotura_stock(
+                sesion_ec, cli_ec, c.pedido_ec.idpedido,
+                c.piezas_ec[codi], c.idvend_per_codi[codi], dry_run=True)
+    if c.mode == "rotura_total":
+        _vpe = c.pedido_ec.extra.get("vpe")
+        ec.marcar_sin_transporte(
+            sesion_ec, cli_ec, c.pedido_ec.idpedido, c.pedido_ec.idestado,
+            transportista_actual=_vpe.transportista if _vpe else "",
+            tracking_actual=_vpe.tracking if _vpe else "", dry_run=True)
+        return
+    if c.mode == "enviado_normal":
+        print("[--dry-run]   primer pujaria la factura de VO si no en té; "
+              "després:")
+    ec.marcar_enviado(sesion_ec, cli_ec, c.pedido_ec.idpedido,
+                       c.transportista, c.tracking,
+                       tracking_url=c.tracking_url, dry_run=True)
+
+
 def cmd_procesar_pendientes_ecooparts(dry_run: bool) -> int:
     sesion_vo = vc.SesionVO()
     sesion_ec = ec.SesionEcooparts()
@@ -718,95 +929,7 @@ def cmd_procesar_pendientes_ecooparts(dry_run: bool) -> int:
         for i, ped_base in enumerate(pendents, 1):
             cp = ped_base.codigo_pedido
             print(f"  [{i}/{len(pendents)}] {cp:<22} {ped_base.empresa[:25]}...", end="\r")
-            try:
-                # 1. Venta VO
-                try:
-                    data_vo = vc.buscar_ventas_por_pedido(sesion_vo, cli_vo, cp)
-                    ventas_vo = vc.lista_desde_respuesta(data_vo)
-                except Exception as e:  # noqa: BLE001
-                    clasifs.append(_Clasif(cp, mode="fallo", error=f"CRM: {e}"))
-                    continue
-                if not ventas_vo:
-                    clasifs.append(_Clasif(cp, mode="avisar", aviso="no trobada al CRM"))
-                    continue
-                venta = ventas_vo[0]
-
-                # 2. Mode
-                try:
-                    mode, codis_cancelats = _decidir_mode_ecooparts(
-                        sesion_vo, cli_vo, venta, cp)
-                except AlternativaExistenteError as e:
-                    clasifs.append(_Clasif(cp, mode="avisar",
-                                           aviso=f"alternativa existent — {e}"))
-                    continue
-                except RoturaInconsistentError as e:
-                    clasifs.append(_Clasif(cp, mode="avisar",
-                                           aviso=f"dades inconsistents — {e}"))
-                    continue
-
-                # 3. VPE
-                ped = ped_base
-                try:
-                    vpe = ec.obtener_piezas_vpe(sesion_ec, cli_ec, ped.idpedido)
-                    ped.extra["piezas"] = vpe.piezas
-                    ped.extra["vpe"] = vpe
-                except Exception:  # noqa: BLE001
-                    pass
-                piezas_ec = ped.extra.get("piezas") or {}
-
-                # 4. Tracking
-                transportista = tracking = tracking_url = ""
-                transportista_id: int | None = None
-                if mode in ("enviado_normal", "rotura_parcial"):
-                    datos = vc.obtener_seguimiento_venta(sesion_vo, cli_vo, venta)
-                    if not datos:
-                        estado_almacen = _almacen_estado_txt(sesion_vo, cli_vo, cp)
-                        clasifs.append(_Clasif(cp, mode="avisar",
-                                               aviso=f"sense seguiment al CRM — {estado_almacen}"))
-                        continue
-                    transportista_id = datos.get("transportista_id")
-                    tracking = datos["num_seguimiento"]
-                    transportista = (_TRANSPORTISTA_EC.get(transportista_id, "")
-                                     if transportista_id else "")
-                    if not transportista:
-                        clasifs.append(_Clasif(cp, mode="avisar",
-                                               aviso=f"transportista desconegut (id={transportista_id})"))
-                        continue
-                    tracking_url = (ec.tracking_url_per_id(transportista_id, tracking)
-                                    if transportista_id
-                                    else ec.tracking_url_per_transportista(transportista, tracking))
-
-                # 5. idvend per rotures
-                idvend_per_codi: dict[str, str] = {}
-                if mode in ("rotura_total", "rotura_parcial"):
-                    codis_sense_id = [c for c in codis_cancelats if c not in piezas_ec]
-                    if codis_sense_id:
-                        clasifs.append(_Clasif(cp, mode="avisar",
-                                               aviso=f"sense id_producto a VPE: {', '.join(codis_sense_id)}"))
-                        continue
-                    ok_idvend = True
-                    for codi in codis_cancelats:
-                        try:
-                            idvend_per_codi[codi] = ec.obtener_idvend(
-                                sesion_ec, cli_ec, cp, piezas_ec[codi])
-                        except ec.EcoopartsError as e:
-                            clasifs.append(_Clasif(cp, mode="fallo",
-                                                   error=f"idvend error per {codi}: {e}"))
-                            ok_idvend = False
-                            break
-                    if not ok_idvend:
-                        continue
-
-                clasifs.append(_Clasif(
-                    codigo_pedido=cp, pedido_ec=ped, mode=mode,
-                    codis_cancelats=codis_cancelats, piezas_ec=piezas_ec,
-                    idvend_per_codi=idvend_per_codi, transportista=transportista,
-                    tracking=tracking, tracking_url=tracking_url,
-                    transportista_id=transportista_id,
-                ))
-
-            except Exception as e:  # noqa: BLE001
-                clasifs.append(_Clasif(cp, mode="fallo", error=str(e)))
+            clasifs.append(_clasificar_ec(sesion_vo, cli_vo, sesion_ec, cli_ec, ped_base))
 
         print(" " * 70, end="\r")
 
@@ -845,28 +968,8 @@ def cmd_procesar_pendientes_ecooparts(dry_run: bool) -> int:
         # --- 4. Dry-run ---
         if dry_run:
             print("\n--- DRY-RUN ---")
-            for c in envios:
-                if c.mode == "rotura_parcial":
-                    for codi in c.codis_cancelats:
-                        ec.marcar_rotura_stock(
-                            sesion_ec, cli_ec, c.pedido_ec.idpedido,
-                            c.piezas_ec[codi], c.idvend_per_codi[codi], dry_run=True)
-                if c.mode == "enviado_normal":
-                    print("[--dry-run]   primer pujaria la factura de VO si no en té; "
-                          "després:")
-                ec.marcar_enviado(sesion_ec, cli_ec, c.pedido_ec.idpedido,
-                                   c.transportista, c.tracking,
-                                   tracking_url=c.tracking_url, dry_run=True)
-            for c in roturas:
-                for codi in c.codis_cancelats:
-                    ec.marcar_rotura_stock(
-                        sesion_ec, cli_ec, c.pedido_ec.idpedido,
-                        c.piezas_ec[codi], c.idvend_per_codi[codi], dry_run=True)
-                _vpe = c.pedido_ec.extra.get("vpe")
-                ec.marcar_sin_transporte(
-                    sesion_ec, cli_ec, c.pedido_ec.idpedido, c.pedido_ec.idestado,
-                    transportista_actual=_vpe.transportista if _vpe else "",
-                    tracking_actual=_vpe.tracking if _vpe else "", dry_run=True)
+            for c in envios + roturas:
+                _dry_run_ec(sesion_ec, cli_ec, c)
             return 0
 
         # --- 5. Dos "SI" ---
@@ -897,70 +1000,34 @@ def cmd_procesar_pendientes_ecooparts(dry_run: bool) -> int:
         if lot_envios_ok:
             for c in envios:
                 try:
-                    if c.mode == "rotura_parcial":
-                        for codi in c.codis_cancelats:
-                            ec.marcar_rotura_stock(
-                                sesion_ec, cli_ec, c.pedido_ec.idpedido,
-                                c.piezas_ec[codi], c.idvend_per_codi[codi])
-                    msg_factura, factura_pujada = "", False
-                    if c.mode == "enviado_normal":
-                        # PRIMER la factura, DESPRÉS el seguiment (i no si està
-                        # cancel·lat/parcial: aquests no són enviado_normal).
-                        msg_factura, factura_pujada = _subir_factura_antes_envio(
-                            sesion_ec, cli_ec, sesion_vo, cli_vo,
-                            c.codigo_pedido, c.pedido_ec.idpedido)
-                    ec.marcar_enviado(sesion_ec, cli_ec, c.pedido_ec.idpedido,
-                                       c.transportista, c.tracking,
-                                       tracking_url=c.tracking_url)
-                    _audit_log({"accio": c.mode, "pedido": c.codigo_pedido, "resultat": "OK"})
-                    print(f"  ✔ {c.codigo_pedido} marcat com a enviat")
-                    ok_envios.append(c.codigo_pedido)
-                    if c.mode == "enviado_normal":
-                        print(f"      factura: {msg_factura}")
-                        avis = _comprovar_final(sesion_ec, cli_ec, c.pedido_ec.idpedido,
-                                                c.tracking, factura_pujada)
-                        if avis:
-                            print(f"      {avis}", file=sys.stderr)
+                    msg_factura, avis = _ejecutar_envio_ec(
+                        sesion_ec, cli_ec, sesion_vo, cli_vo, c)
                 except Exception as e:  # noqa: BLE001
-                    _audit_log({"accio": c.mode, "pedido": c.codigo_pedido,
-                                "resultat": "ERROR", "error": str(e)})
                     print(f"  ⚠ ERROR {c.codigo_pedido}: {e}", file=sys.stderr)
                     fallos_envios.append(c.codigo_pedido)
+                    continue
+                print(f"  ✔ {c.codigo_pedido} marcat com a enviat")
+                ok_envios.append(c.codigo_pedido)
+                if c.mode == "enviado_normal":
+                    print(f"      factura: {msg_factura}")
+                    if avis:
+                        print(f"      {avis}", file=sys.stderr)
 
         if lot_roturas_ok:
             for c in roturas:
                 try:
-                    peces_ok: list[str] = []
-                    peces_err: list[str] = []
-                    for codi in c.codis_cancelats:
-                        try:
-                            ec.marcar_rotura_stock(
-                                sesion_ec, cli_ec, c.pedido_ec.idpedido,
-                                c.piezas_ec[codi], c.idvend_per_codi[codi])
-                            peces_ok.append(codi)
-                        except ec.RoturaStockError as e:
-                            print(f"  ⚠ {c.codigo_pedido} peça {codi}: {e}", file=sys.stderr)
-                            peces_err.append(codi)
-                    if peces_err:
-                        _audit_log({"accio": "rotura_total", "pedido": c.codigo_pedido,
-                                    "peces_ok": peces_ok, "peces_err": peces_err,
-                                    "resultat": "ERROR_PARCIAL"})
-                        fallos_roturas.append(c.codigo_pedido)
-                        continue
-                    _vpe = c.pedido_ec.extra.get("vpe")
-                    ec.marcar_sin_transporte(
-                        sesion_ec, cli_ec, c.pedido_ec.idpedido, c.pedido_ec.idestado,
-                        transportista_actual=_vpe.transportista if _vpe else "",
-                        tracking_actual=_vpe.tracking if _vpe else "")
-                    _audit_log({"accio": "rotura_total", "pedido": c.codigo_pedido,
-                                "peces_ok": peces_ok, "resultat": "OK"})
-                    print(f"  ✔ {c.codigo_pedido} rotura processada")
-                    ok_roturas.append(c.codigo_pedido)
+                    peces_err = _ejecutar_rotura_total_ec(sesion_ec, cli_ec, c)
                 except Exception as e:  # noqa: BLE001
-                    _audit_log({"accio": "rotura_total", "pedido": c.codigo_pedido,
-                                "resultat": "ERROR", "error": str(e)})
                     print(f"  ⚠ ERROR {c.codigo_pedido}: {e}", file=sys.stderr)
                     fallos_roturas.append(c.codigo_pedido)
+                    continue
+                if peces_err:
+                    for codi, motiu in peces_err:
+                        print(f"  ⚠ {c.codigo_pedido} peça {codi}: {motiu}", file=sys.stderr)
+                    fallos_roturas.append(c.codigo_pedido)
+                    continue
+                print(f"  ✔ {c.codigo_pedido} rotura processada")
+                ok_roturas.append(c.codigo_pedido)
 
         # --- 7. Resum ---
         om_env = len(envios)  - len(ok_envios)  - len(fallos_envios)

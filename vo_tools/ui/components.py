@@ -283,7 +283,8 @@ def cabecera_modulo(titulo: str, subtitulo: str,
     fila = QHBoxLayout()
     textos = QVBoxLayout()
     textos.setSpacing(2)
-    textos.addWidget(QLabel(titulo, objectName="TituloModulo"))
+    if titulo:  # dentro de una pestaña el título lo pone el contenedor
+        textos.addWidget(QLabel(titulo, objectName="TituloModulo"))
     textos.addWidget(QLabel(subtitulo, objectName="Subtitulo"))
     fila.addLayout(textos, 1)
     for accion in acciones:

@@ -24,7 +24,13 @@ from PySide6.QtWidgets import (
 )
 
 from vo_tools.errores import describir_error
-from vo_tools.lote import ESTADO_ERROR, ESTADO_NO_VERIFICADO, ESTADO_OK, ESTADO_SIMULADO
+from vo_tools.lote import (
+    ESTADO_ERROR,
+    ESTADO_NO_VERIFICADO,
+    ESTADO_OK,
+    ESTADO_OMITIDO,
+    ESTADO_SIMULADO,
+)
 from vo_tools.ui.components import (
     Button,
     DataTable,
@@ -45,6 +51,7 @@ ESTADO_RESULTADO: dict[str, tuple[str, str]] = {
     ESTADO_SIMULADO: ("Simulado", "info"),
     ESTADO_NO_VERIFICADO: ("Sin verificar", "aviso"),
     ESTADO_ERROR: ("Error", "error"),
+    ESTADO_OMITIDO: ("No procesado", "neutro"),
 }
 
 _MAX_LISTA_CONFIRMACION = 15
@@ -93,6 +100,20 @@ class PantallaLote(QWidget):
     def linea_confirmacion(self, c: Any) -> str:
         return self.clave(c)
 
+    def aviso_confirmacion(self, nombre_lote: str) -> str:
+        """Texto extra para el diálogo de un lote (p.ej. «IRREVERSIBLE»)."""
+        return ""
+
+    def crear_opciones(self, fila: QHBoxLayout) -> None:
+        """Controles extra en la fila de opciones (junto a «Simulación»)."""
+
+    def kwargs_clasificar(self) -> dict:
+        """Argumentos extra para ``fn_clasificar`` (p.ej. un límite)."""
+        return {}
+
+    # Dentro de PantallaPestanas el título grande lo pone el contenedor.
+    EN_PESTANA = False
+
     # --- Montaje -------------------------------------------------------------
 
     def __init__(self) -> None:
@@ -107,12 +128,14 @@ class PantallaLote(QWidget):
         self.btn_consultar = Button(self.TEXTO_CONSULTAR, "primario", self.consultar)
         self.btn_marcar = Button(self.TEXTO_PROCESAR, "secundario", self.marcar)
         self.btn_marcar.setEnabled(False)
-        lay.addWidget(cabecera_modulo(self.TITULO, self.SUBTITULO,
+        lay.addWidget(cabecera_modulo("" if self.EN_PESTANA else self.TITULO, self.SUBTITULO,
                                       acciones=(self.btn_marcar, self.btn_consultar)))
 
         opciones = QHBoxLayout()
         self.chk_simulacion = QCheckBox(self.TEXTO_SIMULACION)
         opciones.addWidget(self.chk_simulacion)
+        opciones.addSpacing(16)
+        self.crear_opciones(opciones)
         opciones.addStretch(1)
         lay.addLayout(opciones)
 
@@ -153,7 +176,7 @@ class PantallaLote(QWidget):
             return
         self._set_ocupado(True, "Consultando…")
         self.info.hide()
-        run_in_thread(self.fn_clasificar(),
+        run_in_thread(self.fn_clasificar(), **self.kwargs_clasificar(),
                       on_ok=self._al_clasificar, on_error=self._al_fallar,
                       on_progreso=self.cargando.set_texto)
 
@@ -169,8 +192,11 @@ class PantallaLote(QWidget):
     # --- Procesar (escribe) -------------------------------------------------
 
     def pendientes_de_procesar(self) -> list:
-        return [c for c in self.clasifs
-                if self.es_procesable(c) and self.clave(c) not in self.resultados]
+        """Procesables sin resultado todavía (o «No procesado», que se reintenta)."""
+        def libre(c) -> bool:
+            r = self.resultados.get(self.clave(c))
+            return r is None or r.estado == ESTADO_OMITIDO
+        return [c for c in self.clasifs if self.es_procesable(c) and libre(c)]
 
     def marcar(self) -> None:
         if self._ocupado:
@@ -186,8 +212,10 @@ class PantallaLote(QWidget):
                 lista += f"\n  … y {len(lote) - _MAX_LISTA_CONFIRMACION} más"
             accion = (f"SIMULAR «{self.TEXTO_PROCESAR.lower()}»" if simulacion
                       else self.TEXTO_PROCESAR)
+            aviso = self.aviso_confirmacion(nombre)
             if confirmar(self, f"Lote {nombre}",
-                         f"¿{accion}: {len(lote)} en {nombre}?\n\n{lista}"):
+                         f"¿{accion}: {len(lote)} en {nombre}?\n\n{lista}"
+                         + (f"\n\n{aviso}" if aviso else "")):
                 elegidos.extend(lote)
         if not elegidos:
             self.info.mostrar("No se ha procesado nada.", "info")
@@ -204,9 +232,12 @@ class PantallaLote(QWidget):
             self.resultados[r.clave] = r
         self._pintar()
         ok = sum(1 for r in resultados if r.correcto)
-        mal = len(resultados) - ok
+        omitidos = sum(1 for r in resultados if r.estado == ESTADO_OMITIDO)
+        mal = len(resultados) - ok - omitidos
         texto = f"{ok} correcto(s), {mal} con fallo o sin verificar."
-        tono = "ok" if not mal else "aviso"
+        if omitidos:
+            texto += f" {omitidos} sin procesar (lote detenido): se pueden reintentar."
+        tono = "ok" if not (mal or omitidos) else "aviso"
         self.info.mostrar(texto, tono)
         avisar(self, self.TITULO, texto, tono)
 
