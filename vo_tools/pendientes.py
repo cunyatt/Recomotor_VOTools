@@ -87,7 +87,7 @@ class Estado:
         if self.cargando:
             return "Consultando…"
         if self.error:
-            return "No se ha podido consultar"
+            return "Error"  # el detalle va en el tooltip
         if self.pendientes is None:
             return "Sin consultar"
         if self.pendientes == 0:

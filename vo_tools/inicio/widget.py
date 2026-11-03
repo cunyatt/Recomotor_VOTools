@@ -5,7 +5,7 @@ los pendientes de cada plataforma que trae la consulta de fondo
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QGridLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QScrollArea, QVBoxLayout, QWidget
 
 from vo_tools import pendientes
 from vo_tools.modules import modulos_visibles
@@ -41,9 +41,8 @@ class InicioWidget(QWidget):
         rejilla = QGridLayout(rejilla_w)
         rejilla.setSpacing(12)
         self.tarjetas: dict[str, Card] = {}
-        # Por fuente: insignia con el recuento y texto del error (oculto si no hay).
+        # Por fuente: insignia con el recuento («Error» si falla; detalle en el tooltip).
         self.contadores: dict[str, Badge] = {}
-        self.errores: dict[str, QLabel] = {}
         otros = [m for m in modulos_visibles() if m.key != "inicio"]
         for i, m in enumerate(otros):
             card = Card(m.title, m.descripcion,
@@ -58,13 +57,8 @@ class InicioWidget(QWidget):
                                       alignment=Qt.AlignmentFlag.AlignLeft)
             for f in fuentes:
                 badge = Badge()
-                error = QLabel(objectName="TextoSuave")
-                error.setWordWrap(True)
-                error.hide()
                 card.cuerpo.addWidget(badge, alignment=Qt.AlignmentFlag.AlignLeft)
-                card.cuerpo.addWidget(error)
                 self.contadores[f.key] = badge
-                self.errores[f.key] = error
             self.tarjetas[m.key] = card
             rejilla.addWidget(card, i // _COLUMNAS, i % _COLUMNAS)
         rejilla.setRowStretch(len(otros) // _COLUMNAS + 1, 1)
@@ -91,8 +85,8 @@ class InicioWidget(QWidget):
         badge = self.contadores[key]
         badge.setText(f"{f.nombre}: {estado.texto()}" if f.nombre else estado.texto())
         badge.set_tono(_tono(estado))
-        badge.setToolTip(f"Consultado a las {estado.hora:%H:%M}" if estado.hora else "")
-        error = self.errores[key]
-        error.setText(estado.error)
-        error.setVisible(bool(estado.error) and not estado.cargando)
+        if estado.error and not estado.cargando:
+            badge.setToolTip(estado.error)
+        else:
+            badge.setToolTip(f"Consultado a las {estado.hora:%H:%M}" if estado.hora else "")
         self.btn_actualizar.setEnabled(not r.ocupado())
