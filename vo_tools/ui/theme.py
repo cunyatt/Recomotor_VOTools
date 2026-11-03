@@ -208,6 +208,15 @@ QHeaderView::section {{ background: {p['superficie_alt']}; color: {p['texto']}; 
 QHeaderView::section:first {{ border-top-left-radius: 10px; }}
 QHeaderView::section:last {{ border-top-right-radius: 10px; }}
 
+/* --- Pestañas (subrayado verde, como «Informes» del diseño) --------------- */
+QTabWidget::pane {{ border: none; border-top: 1px solid {p['borde']}; padding-top: 14px; }}
+QTabWidget::tab-bar {{ left: 0; }}
+QTabBar {{ background: transparent; qproperty-drawBase: 0; }}
+QTabBar::tab {{ background: transparent; color: {p['texto_suave']}; padding: 8px 2px; margin-right: 26px;
+               border: none; border-bottom: 2px solid transparent; font-weight: 600; }}
+QTabBar::tab:hover {{ color: {p['texto']}; }}
+QTabBar::tab:selected {{ color: {p['destacado']}; border-bottom-color: {p['destacado']}; }}
+
 /* --- Formularios --------------------------------------------------------- */
 QCheckBox {{ spacing: 8px; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {p['borde_fuerte']}; border-radius: 4px;

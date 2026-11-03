@@ -192,6 +192,62 @@ def cmd_subir(pedido_str: str, casse_id_arg: str | None, dry_run: bool) -> int:
             oc.liberar_commande_silencioso(sesion_op, cli, order_id)
 
 
+def _subir_factura_pedido(sesion_op: oc.SesionOpisto, cli: httpx.Client, casse_id: int,
+                          pedido_id: str, *, dry_run: bool = False,
+                          log=print) -> tuple[str, str]:
+    """Sube a Opisto la factura de UN pedido YA CONFIRMADO por el usuario y lo
+    deja tramitado. Devuelve (resultado, detalle) con resultado en
+    "ok" | "omitido" | "no_verificado" | "simulado" | "fallo"; nunca lanza.
+
+    Extraído de cmd_subir_todas (03/11/2026) para que la app VOTools haga
+    exactamente lo mismo que la consola. En ``dry_run`` hace todas las
+    lecturas y construye el XML, pero no sube nada.
+    """
+    order_id = int(pedido_id)
+    try:
+        log("  Buscando factura en VentaOnline...")
+        pdf_bytes, nombre_pdf = _resolver_venta_y_pdf(pedido_id)
+        log(f"  PDF: {nombre_pdf} ({len(pdf_bytes)} bytes)")
+
+        commande = oc.get_commande(sesion_op, cli, order_id, casse_id)
+        resumen = oc.commande_resumen(commande)
+        if not resumen["id"]:
+            log("  ERROR: respuesta vacía/degradada de Opisto — se omite "
+                "(reintenta luego a mano con 'subir').")
+            return "fallo", "Respuesta vacía/degradada de Opisto — reintentar luego."
+        if resumen["statut"] != "Commande":
+            log(f"  Ya tiene Statut={resumen['statut']!r} — se omite, no "
+                "se reprocesa.")
+            return "omitido", f"Ya tiene Statut={resumen['statut']!r}, no se reprocesa."
+
+        if dry_run:
+            oc.construir_peticion_alter_commande(
+                oc.mutar_commande_para_factura(commande, duplicate_invoice_id="0"))
+            return "simulado", f"{nombre_pdf} encontrada; no se ha subido."
+
+        log("  Subiendo factura (AddCommandeInvoice)...")
+        duplicate_invoice_id = oc.add_invoice(
+            sesion_op, cli, pdf_bytes, nombre_pdf, casse_id, order_id)
+        mutado = oc.mutar_commande_para_factura(
+            commande, duplicate_invoice_id=duplicate_invoice_id)
+
+        log("  Confirmando (AlterCommande)...")
+        oc.alter_commande(sesion_op, cli, mutado)
+
+        confirmacion = oc.get_commande(sesion_op, cli, order_id, casse_id)
+        resumen_final = oc.commande_resumen(confirmacion)
+        if resumen_final["statut"] == "CommandeTraitee":
+            log("  ✔ Tramitado.")
+            return "ok", f"{nombre_pdf} subida; pedido tramitado."
+        log("  ⚠ Opisto no confirmó el estado esperado — revisar a mano.")
+        return "no_verificado", "Opisto no confirmó el estado esperado — revisar a mano."
+    except Exception as e:  # noqa: BLE001
+        log(f"  ERROR: {e}")
+        return "fallo", str(e)
+    finally:
+        oc.liberar_commande_silencioso(sesion_op, cli, order_id)
+
+
 def cmd_subir_todas(casse_id_arg: str | None, limite: int | None) -> int:
     sesion_op = oc.SesionOpisto()
     casse_id = int(casse_id_arg) if casse_id_arg else int(sesion_op.casse_id)
@@ -223,48 +279,14 @@ def cmd_subir_todas(casse_id_arg: str | None, limite: int | None) -> int:
     fallos: list[str] = []
     with httpx.Client(timeout=60.0) as cli:
         for i, p in enumerate(pendientes, 1):
-            order_id = int(p.id)
             print(f"\n[{i}/{len(pendientes)}] Pedido {p.id} ({p.cliente})...")
-            try:
-                print("  Buscando factura en VentaOnline...")
-                pdf_bytes, nombre_pdf = _resolver_venta_y_pdf(p.id)
-                print(f"  PDF: {nombre_pdf} ({len(pdf_bytes)} bytes)")
-
-                commande = oc.get_commande(sesion_op, cli, order_id, casse_id)
-                resumen = oc.commande_resumen(commande)
-                if not resumen["id"]:
-                    print("  ERROR: respuesta vacía/degradada de Opisto — se omite "
-                          "(reintenta luego a mano con 'subir').")
-                    fallos.append(p.id)
-                    continue
-                if resumen["statut"] != "Commande":
-                    print(f"  Ya tiene Statut={resumen['statut']!r} — se omite, no "
-                          "se reprocesa.")
-                    omitidos.append(p.id)
-                    continue
-
-                print("  Subiendo factura (AddCommandeInvoice)...")
-                duplicate_invoice_id = oc.add_invoice(
-                    sesion_op, cli, pdf_bytes, nombre_pdf, casse_id, order_id)
-                mutado = oc.mutar_commande_para_factura(
-                    commande, duplicate_invoice_id=duplicate_invoice_id)
-
-                print("  Confirmando (AlterCommande)...")
-                oc.alter_commande(sesion_op, cli, mutado)
-
-                confirmacion = oc.get_commande(sesion_op, cli, order_id, casse_id)
-                resumen_final = oc.commande_resumen(confirmacion)
-                if resumen_final["statut"] == "CommandeTraitee":
-                    print("  ✔ Tramitado.")
-                    ok.append(p.id)
-                else:
-                    print("  ⚠ Opisto no confirmó el estado esperado — revisar a mano.")
-                    fallos.append(p.id)
-            except Exception as e:  # noqa: BLE001
-                print(f"  ERROR: {e}")
+            resultado, _ = _subir_factura_pedido(sesion_op, cli, casse_id, p.id)
+            if resultado == "ok":
+                ok.append(p.id)
+            elif resultado == "omitido":
+                omitidos.append(p.id)
+            else:
                 fallos.append(p.id)
-            finally:
-                oc.liberar_commande_silencioso(sesion_op, cli, order_id)
 
     print(f"\n{'=' * 50}")
     print(f"{len(ok)} factura(s) subida(s) correctamente.")

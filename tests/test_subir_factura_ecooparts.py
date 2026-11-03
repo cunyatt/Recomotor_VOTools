@@ -288,13 +288,18 @@ def test_la_factura_es_puja_abans_de_marcar_l_enviament_i_nomes_en_normals():
     assert i_normal < i_factura < i_envio
     assert one.count("_subir_factura_antes_envio(") == 1
 
+    # El lot (consola i app VOTools) executa cada enviament amb _ejecutar_envio_ec
+    # (extret 03/11/2026): l'ordre factura → enviament es comprova allà.
     lot = inspect.getsource(me.cmd_procesar_pendientes_ecooparts)
-    i_factura = lot.index("_subir_factura_antes_envio(")
-    i_envio = lot.index("ec.marcar_enviado(sesion_ec, cli_ec, c.pedido_ec.idpedido,\n"
-                        "                                       c.transportista", i_factura)
+    assert lot.count("_ejecutar_envio_ec(") == 1
+    assert "_subir_factura_antes_envio(" not in lot
+    un = inspect.getsource(me._ejecutar_envio_ec)
+    i_factura = un.index("_subir_factura_antes_envio(")
+    i_envio = un.index("ec.marcar_enviado(sesion_ec, cli_ec, c.pedido_ec.idpedido,\n"
+                       "                           c.transportista", i_factura)
     assert i_factura < i_envio
-    assert 'c.mode == "enviado_normal"' in lot[i_factura - 300:i_factura]
-    assert lot.count("_subir_factura_antes_envio(") == 1
+    assert 'c.mode == "enviado_normal"' in un[i_factura - 300:i_factura]
+    assert un.count("_subir_factura_antes_envio(") == 1
 
 
 def _vpe(idestado: str, tracking: str):

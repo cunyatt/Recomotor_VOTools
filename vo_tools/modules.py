@@ -44,6 +44,16 @@ def _crear_neryus_uwp() -> QWidget:
     return NeryusUwpWidget()
 
 
+def _crear_opisto() -> QWidget:
+    from vo_tools.opisto.widget import OpistoWidget
+    return OpistoWidget()
+
+
+def _crear_ecooparts() -> QWidget:
+    from vo_tools.ecooparts.widget import EcoopartsWidget
+    return EcoopartsWidget()
+
+
 def _crear_ricambipro() -> QWidget:
     from vo_tools.ricambipro.widget import RicambiProWidget
     return RicambiProWidget()
@@ -65,11 +75,11 @@ MODULOS: tuple[ModuleDef, ...] = (
     ModuleDef("opisto", "Opisto", "Facturas y envíos", "Plataformas", "factura",
               "Marketplaces",
               "Subir facturas de VO a Opisto y marcar pedidos como enviados.",
-              en_consola="Iniciar.bat → 1) Opisto"),
+              crear=_crear_opisto),
     ModuleDef("ecooparts", "Ecooparts", "Envíos, roturas y facturas", "Plataformas",
               "envio", "Marketplaces",
               "Marcar enviados o rotura de stock y subir facturas de pedidos enviados.",
-              en_consola="Iniciar.bat → 2) Ecooparts"),
+              crear=_crear_ecooparts),
     ModuleDef("ricambipro", "RicambiPro", "Envíos", "Plataformas", "envio",
               "Marketplaces", "Marcar pedidos como enviados con su seguimiento.",
               crear=_crear_ricambipro),
