@@ -29,3 +29,31 @@ def esperar_hilos(qapp):
             qapp.processEvents()
 
     return _esperar
+
+
+@pytest.fixture
+def pantalla_lote(qapp, monkeypatch):
+    """Crea una PantallaLote con run_in_thread síncrono y avisos silenciados.
+    ``w.lanzadas`` guarda (función, args, kwargs) de cada tarea lanzada."""
+    from vo_tools.ui import lote as lote_ui
+
+    lanzadas = []
+
+    def run_sync(fn, *args, on_ok=None, on_error=None, on_progreso=None, **kwargs):
+        lanzadas.append((fn, args, kwargs))
+        try:
+            r = fn(*args, **kwargs)
+        except Exception as e:  # noqa: BLE001
+            on_error(e)
+        else:
+            on_ok(r)
+
+    monkeypatch.setattr(lote_ui, "run_in_thread", run_sync)
+    monkeypatch.setattr(lote_ui, "avisar", lambda *a, **k: None)
+
+    def crear(clase):
+        w = clase()
+        w.lanzadas = lanzadas
+        return w
+
+    return crear

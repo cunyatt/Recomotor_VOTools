@@ -1000,6 +1000,42 @@ class _ClasifRP:
         return "ok"
 
 
+def _clasificar_rp(sesion_vo: vc.SesionVO, cli_vo: httpx.Client,
+                   ped: rp.PedidoRicambiPro) -> _ClasifRP:
+    """Classifica un pedido pendent de RicambiPro contra el CRM. Només lectura.
+    Extret de cmd_procesar_pendientes_ricambipro (03/11/2026) perquè l'app
+    VOTools decideixi exactament igual que la consola."""
+    n = ped.number
+    try:
+        data_vo = vc.buscar_ventas_por_pedido(sesion_vo, cli_vo, str(n))
+        ventas_vo = vc.lista_desde_respuesta(data_vo)
+    except Exception as e:  # noqa: BLE001
+        return _ClasifRP(n, ped.id_doc, error=f"CRM error: {e}")
+
+    if not ventas_vo:
+        return _ClasifRP(n, ped.id_doc, aviso="no trobada al CRM")
+
+    try:
+        datos = vc.obtener_seguimiento_venta(sesion_vo, cli_vo, ventas_vo[0])
+    except Exception as e:  # noqa: BLE001
+        return _ClasifRP(n, ped.id_doc, error=f"CRM seguiment: {e}")
+
+    if not datos:
+        estado_almacen = _almacen_estado_txt(sesion_vo, cli_vo, str(n))
+        return _ClasifRP(n, ped.id_doc, aviso=f"sense seguiment al CRM — {estado_almacen}")
+
+    transportista_id = datos.get("transportista_id")
+    tracking = datos["num_seguimiento"]
+    courier_id = _COURIER_RP.get(transportista_id) if transportista_id else None
+
+    if not courier_id:
+        return _ClasifRP(n, ped.id_doc,
+                         aviso=f"transportista desconegut (VO id={transportista_id})")
+
+    return _ClasifRP(n, ped.id_doc, courier_id=courier_id, tracking=tracking,
+                     transportista_id=transportista_id)
+
+
 def cmd_marcar_enviado_ricambipro(numero_str: str, dry_run: bool) -> int:
     """Marca un pedido com a enviat a RicambiPro.
     `numero_str` és el número de pedido RicambiPro (camp "number" del DataTables)."""
@@ -1153,43 +1189,8 @@ def cmd_procesar_pendientes_ricambipro(dry_run: bool) -> int:
         clasifs: list[_ClasifRP] = []
 
         for i, ped in enumerate(pendents, 1):
-            n = ped.number
-            print(f"  [{i}/{len(pendents)}] {n}", end="\r")
-            try:
-                data_vo = vc.buscar_ventas_por_pedido(sesion_vo, cli_vo, str(n))
-                ventas_vo = vc.lista_desde_respuesta(data_vo)
-            except Exception as e:  # noqa: BLE001
-                clasifs.append(_ClasifRP(n, ped.id_doc, error=f"CRM error: {e}"))
-                continue
-
-            if not ventas_vo:
-                clasifs.append(_ClasifRP(n, ped.id_doc, aviso="no trobada al CRM"))
-                continue
-
-            try:
-                datos = vc.obtener_seguimiento_venta(sesion_vo, cli_vo, ventas_vo[0])
-            except Exception as e:  # noqa: BLE001
-                clasifs.append(_ClasifRP(n, ped.id_doc, error=f"CRM seguiment: {e}"))
-                continue
-
-            if not datos:
-                estado_almacen = _almacen_estado_txt(sesion_vo, cli_vo, str(n))
-                clasifs.append(_ClasifRP(n, ped.id_doc,
-                                         aviso=f"sense seguiment al CRM — {estado_almacen}"))
-                continue
-
-            transportista_id = datos.get("transportista_id")
-            tracking = datos["num_seguimiento"]
-            courier_id = _COURIER_RP.get(transportista_id) if transportista_id else None
-
-            if not courier_id:
-                clasifs.append(_ClasifRP(n, ped.id_doc,
-                                         aviso=f"transportista desconegut (VO id={transportista_id})"))
-                continue
-
-            clasifs.append(_ClasifRP(n, ped.id_doc,
-                                      courier_id=courier_id, tracking=tracking,
-                                      transportista_id=transportista_id))
+            print(f"  [{i}/{len(pendents)}] {ped.number}", end="\r")
+            clasifs.append(_clasificar_rp(sesion_vo, cli_vo, ped))
 
         print(" " * 60, end="\r")
 

@@ -44,6 +44,21 @@ def _crear_neryus_uwp() -> QWidget:
     return NeryusUwpWidget()
 
 
+def _crear_ricambipro() -> QWidget:
+    from vo_tools.ricambipro.widget import RicambiProWidget
+    return RicambiProWidget()
+
+
+def _crear_francecasse() -> QWidget:
+    from vo_tools.francecasse.widget import FranceCasseWidget
+    return FranceCasseWidget()
+
+
+def _crear_ovoko() -> QWidget:
+    from vo_tools.ovoko.widget import OvokoWidget
+    return OvokoWidget()
+
+
 MODULOS: tuple[ModuleDef, ...] = (
     ModuleDef("inicio", "Inicio", "Resumen de módulos", "General", "inicio", "Común",
               "Accesos a todos los módulos.", crear=_crear_inicio),
@@ -57,17 +72,17 @@ MODULOS: tuple[ModuleDef, ...] = (
               en_consola="Iniciar.bat → 2) Ecooparts"),
     ModuleDef("ricambipro", "RicambiPro", "Envíos", "Plataformas", "envio",
               "Marketplaces", "Marcar pedidos como enviados con su seguimiento.",
-              en_consola="Iniciar.bat → 3) RicambiPro"),
+              crear=_crear_ricambipro),
     ModuleDef("francecasse", "FranceCasse", "Envíos", "Plataformas", "envio",
               "Marketplaces", "Marcar pedidos como enviados con su seguimiento.",
-              en_consola="Iniciar.bat → 4) FranceCasse"),
+              crear=_crear_francecasse),
     ModuleDef("neryus_uwp", "Neryus / UWP", "Pendientes de embalado", "Plataformas",
               "paquete", "Marketplaces",
               "Clasifica los pendientes de PRO contra Almacén y los marca como enviados.",
               crear=_crear_neryus_uwp),
     ModuleDef("ovoko", "Ovoko", "Reembolsos", "Plataformas", "reembolso",
-              "Marketplaces", "Revisar y procesar los reembolsos pendientes.",
-              en_consola="Iniciar.bat → 6) Ovoko"),
+              "Marketplaces", "Subir las facturas de crédito de los reembolsos pendientes.",
+              crear=_crear_ovoko),
 )
 
 

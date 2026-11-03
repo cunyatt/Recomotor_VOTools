@@ -11,7 +11,7 @@ con ``run_in_thread``.
 
 from __future__ import annotations
 
-from typing import Callable, Sequence
+from typing import Sequence
 
 import httpx
 
@@ -27,17 +27,11 @@ from vo_tools.neryus_uwp.models import (
     ClasifPro,
     ResultadoMarcado,
 )
+from vo_tools.lote import ConfirmacionRequeridaError, Progreso, exigir_confirmacion
+from vo_tools.lote import avisar as _avisar
 
-Progreso = Callable[[str], None] | None
-
-
-class ConfirmacionRequeridaError(RuntimeError):
-    """Se ha intentado escribir en PRO sin la confirmación del usuario."""
-
-
-def _avisar(progreso: Progreso, texto: str) -> None:
-    if progreso is not None:
-        progreso(texto)
+__all__ = ["ConfirmacionRequeridaError", "clasificar_pendientes", "marcables",
+           "marcar_enviados"]
 
 
 def clasificar_pendientes(progreso: Progreso = None) -> list[ClasifPro]:
@@ -66,9 +60,7 @@ def marcables(clasifs: Sequence[ClasifPro], modo: str | None = None) -> list[Cla
 def marcar_enviados(clasifs: Sequence[ClasifPro], *, confirmado: bool = False,
                     dry_run: bool = False,
                     progreso: Progreso = None) -> list[ResultadoMarcado]:
-    if not dry_run and not confirmado:
-        raise ConfirmacionRequeridaError(
-            "No se marca nada en PRO sin confirmación explícita del usuario.")
+    exigir_confirmacion("PRO", confirmado=confirmado, dry_run=dry_run)
 
     seleccion = marcables(clasifs)
     resultados: list[ResultadoMarcado] = []
@@ -86,6 +78,10 @@ def _marcar_uno(token: str, cli_pro: httpx.Client, c: ClasifPro, *,
     auditoria: dict = {"accio": accion, "pid": c.pid, "origen": "app"}
     if c.mode == "uwp":
         auditoria.update(tracking=c.tracking, trans=c.trans_value)
+
+    def resultado(estado: str, detalle: str) -> ResultadoMarcado:
+        return ResultadoMarcado(c.pid, estado, detalle, plataforma=c.plataforma, modo=c.mode)
+
     try:
         if c.mode == "neryus":
             pro.marcar_enviado_neryus(token, cli_pro, c.pid, dry_run=dry_run)
@@ -93,17 +89,14 @@ def _marcar_uno(token: str, cli_pro: httpx.Client, c: ClasifPro, *,
             pro.marcar_enviado_uwp(token, cli_pro, c.pid, c.transportista_nombre,
                                    c.tracking, trans_value=c.trans_value, dry_run=dry_run)
         if dry_run:
-            return ResultadoMarcado(c.pid, c.plataforma, c.mode, ESTADO_SIMULADO,
-                                    "Simulación: no se ha escrito nada.")
+            return resultado(ESTADO_SIMULADO, "Simulación: no se ha escrito nada.")
         if pro.verificar_enviado(token, cli_pro, c.pid):
             fp._audit_log({**auditoria, "resultat": "OK"})
-            return ResultadoMarcado(c.pid, c.plataforma, c.mode, ESTADO_OK,
-                                    "Marcado como enviado (verificado).")
+            return resultado(ESTADO_OK, "Marcado como enviado (verificado).")
         fp._audit_log({**auditoria, "resultat": "NO_VERIFICAT"})
-        return ResultadoMarcado(c.pid, c.plataforma, c.mode, ESTADO_NO_VERIFICADO,
-                                "No se ha podido confirmar el cambio de estado — "
-                                "revisar a mano.")
+        return resultado(ESTADO_NO_VERIFICADO,
+                         "No se ha podido confirmar el cambio de estado — revisar a mano.")
     except pro.ProError as e:
         if not dry_run:
             fp._audit_log({**auditoria, "resultat": "ERROR", "error": str(e)})
-        return ResultadoMarcado(c.pid, c.plataforma, c.mode, ESTADO_ERROR, str(e))
+        return resultado(ESTADO_ERROR, str(e))
