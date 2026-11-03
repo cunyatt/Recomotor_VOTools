@@ -4,7 +4,7 @@
 import os
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 raiz = Path(SPECPATH)
 # VOTOOLS_CONSOLA=1 compila con ventana de consola para ver errores al diagnosticar.
@@ -21,6 +21,11 @@ else:
 # Los módulos de la app se importan al abrirlos (modules.py): se incluyen todos.
 hiddenimports = collect_submodules("vo_tools") + collect_submodules("src")
 
+# curl_cffi (Ecooparts/Cloudflare) lleva una DLL de libcurl y certificados propios.
+datas_curl, binarios_curl, imports_curl = collect_all("curl_cffi")
+datas += datas_curl
+hiddenimports += imports_curl
+
 # Partes de Qt que la app no usa: el .exe pesa bastante menos sin ellas.
 excludes = [
     "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
@@ -34,6 +39,7 @@ excludes = [
 a = Analysis(
     [str(raiz / "lanzar_votools.py")],
     pathex=[str(raiz)],
+    binaries=binarios_curl,
     datas=datas,
     hiddenimports=hiddenimports,
     excludes=excludes,

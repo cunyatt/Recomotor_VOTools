@@ -104,6 +104,13 @@ def main(argv: list[str] | None = None) -> int:
         # Pendientes de cada plataforma en segundo plano (solo lectura).
         QTimer.singleShot(0, ventana.consultar_pendientes)
     if comprobar:
+        # Lo que los clientes cargan con try/except no salta al abrir módulos:
+        # si falta, el .exe compilado no vale (p.ej. Ecooparts sin curl_cffi).
+        faltan = dependencias_que_faltan()
+        if faltan:
+            print("Faltan en el .exe: " + ", ".join(faltan), file=sys.stderr)
+            _cerrar_limpio(app, ventana)
+            return 3
         # Abrir cada módulo detecta en el .exe cualquier import que falte.
         from vo_tools.modules import modulos_visibles
         for m in modulos_visibles():
@@ -115,6 +122,20 @@ def main(argv: list[str] | None = None) -> int:
     codigo = app.exec()
     _cerrar_limpio(app, ventana)
     return codigo
+
+
+DEPENDENCIAS_OBLIGATORIAS = ("curl_cffi.requests", "httpx", "bs4", "cryptography")
+
+
+def dependencias_que_faltan() -> list[str]:
+    import importlib
+    faltan = []
+    for modulo in DEPENDENCIAS_OBLIGATORIAS:
+        try:
+            importlib.import_module(modulo)
+        except ImportError:
+            faltan.append(modulo)
+    return faltan
 
 
 def _cerrar_limpio(app, ventana) -> None:

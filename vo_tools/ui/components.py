@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -52,6 +53,8 @@ class Badge(QLabel):
                  parent: QWidget | None = None) -> None:
         super().__init__(texto, parent)
         self.setObjectName("Badge")
+        # Pastilla del tamaño de su texto: en una tarjeta alta no debe estirarse.
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.set_tono(tono)
 
     def set_tono(self, tono: str) -> None:
@@ -77,7 +80,11 @@ class Card(QFrame):
         lay.addWidget(self.titulo)
         lay.addWidget(self.descripcion)
         self.cuerpo = QVBoxLayout()
+        self.cuerpo.setSpacing(6)
         lay.addLayout(self.cuerpo)
+        # Si la fila de la rejilla es más alta, el hueco queda abajo y el
+        # contenido se queda arriba en todas las tarjetas.
+        lay.addStretch(1)
         if on_click:
             self.setCursor(Qt.CursorShape.PointingHandCursor)
             self.pulsada.connect(on_click)

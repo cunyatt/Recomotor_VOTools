@@ -174,11 +174,11 @@ def test_inicio_y_menu_ensenan_los_pendientes(qapp, servicios, hilos_sincronos):
     assert inicio.contadores["opisto_facturas"].property("tono") == "aviso"
     assert inicio.contadores["ovoko"].text() == "Al día"
     assert inicio.contadores["ovoko"].property("tono") == "ok"
-    assert inicio.contadores["ricambipro"].text() == "No se ha podido consultar"
+    # Error: solo «Error» en la pastilla; el detalle, en el tooltip.
+    assert inicio.contadores["ricambipro"].text() == "Error"
     assert inicio.contadores["ricambipro"].property("tono") == "error"
-    assert not inicio.errores["ricambipro"].isHidden()
-    assert "set_Credenciales_Ricambipro.bat" in inicio.errores["ricambipro"].text()
-    assert inicio.errores["opisto_facturas"].isHidden()
+    assert "set_Credenciales_Ricambipro.bat" in inicio.contadores["ricambipro"].toolTip()
+    assert "set_Credenciales" not in inicio.contadores["opisto_facturas"].toolTip()
 
     opisto, ricambi, ovoko = (win._item_menu(k) for k in ("opisto", "ricambipro", "ovoko"))
     assert opisto.data(_ROL_CONTADOR) == ("5", "cuenta")
@@ -275,3 +275,28 @@ def test_ecooparts_con_otro_limite_no_toca_el_contador(pantalla_lote, servicios)
     # Ni adopta después la lista de 20 de fondo.
     pendientes.resumen().guardar("ecooparts_facturas", [_C("a_pujar")])
     assert len(w.clasifs) == 2
+
+
+def test_comprobar_exige_curl_cffi_para_ecooparts(monkeypatch):
+    """Sin curl_cffi el cliente de Ecooparts cae a httpx y falla con
+    «unexpected keyword argument 'allow_redirects'» (visto en 1.1.0)."""
+    import importlib
+    from pathlib import Path
+
+    from vo_tools import app
+    assert "curl_cffi.requests" in app.DEPENDENCIAS_OBLIGATORIAS
+    assert app.dependencias_que_faltan() == []
+
+    real = importlib.import_module
+
+    def sin_curl(nombre, *a, **k):
+        if nombre.startswith("curl_cffi"):
+            raise ImportError(nombre)
+        return real(nombre, *a, **k)
+
+    monkeypatch.setattr(importlib, "import_module", sin_curl)
+    assert app.dependencias_que_faltan() == ["curl_cffi.requests"]
+
+    raiz = Path(__file__).resolve().parent.parent
+    assert "curl_cffi" in (raiz / "requirements.txt").read_text(encoding="utf-8")
+    assert 'collect_all("curl_cffi")' in (raiz / "VOTools.spec").read_text(encoding="utf-8")
