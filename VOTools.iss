@@ -1,4 +1,4 @@
-; Instalador de VOTools (Inno Setup 6).
+; Instalador de VOTools (Inno Setup 7; también compila con el 6).
 ; Antes: COMPILAR_APP.bat (genera dist\VOTools\). Después abrir este fichero en
 ; Inno Setup y Compile -> Output\VOTools_Setup.exe. Ver EMPAQUETADO_VOTools.md.
 ; La versión tiene que coincidir con vo_tools/__init__.py (__version__).
