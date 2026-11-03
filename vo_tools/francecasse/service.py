@@ -29,7 +29,12 @@ from vo_tools.lote import (
     exigir_confirmacion,
 )
 
-__all__ = ["ClasifFC", "clasificar_pendientes", "marcar_enviados"]
+__all__ = ["ClasifFC", "clasificar_pendientes", "es_procesable", "marcar_enviados"]
+
+
+def es_procesable(c: ClasifFC) -> bool:
+    """Lo que la pantalla deja marcar (y cuenta como pendiente en el Inicio)."""
+    return c.mode == "ok"
 
 
 def clasificar_pendientes(progreso: Progreso = None) -> list[ClasifFC]:

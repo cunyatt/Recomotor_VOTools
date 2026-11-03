@@ -30,11 +30,17 @@ from vo_tools.lote import (
     exigir_confirmacion,
 )
 
-__all__ = ["ClasifOvoko", "clasificar_pendientes", "clave", "subir_facturas"]
+__all__ = ["ClasifOvoko", "clasificar_pendientes", "clave", "es_procesable",
+           "subir_facturas"]
 
 
 def clave(c: ClasifOvoko) -> str:
     return f"{c.order_id}/{c.invoice_number or c.return_id}"
+
+
+def es_procesable(c: ClasifOvoko) -> bool:
+    """Lo que la pantalla deja subir (y cuenta como pendiente en el Inicio)."""
+    return c.mode == "a_pujar"
 
 
 def clasificar_pendientes(progreso: Progreso = None) -> list[ClasifOvoko]:

@@ -30,8 +30,8 @@ from vo_tools.neryus_uwp.models import (
 from vo_tools.lote import ConfirmacionRequeridaError, Progreso, exigir_confirmacion
 from vo_tools.lote import avisar as _avisar
 
-__all__ = ["ConfirmacionRequeridaError", "clasificar_pendientes", "marcables",
-           "marcar_enviados"]
+__all__ = ["ConfirmacionRequeridaError", "clasificar_pendientes", "es_procesable",
+           "marcables", "marcar_enviados"]
 
 
 def clasificar_pendientes(progreso: Progreso = None) -> list[ClasifPro]:
@@ -50,6 +50,11 @@ def clasificar_pendientes(progreso: Progreso = None) -> list[ClasifPro]:
                 resultado.append(ClasifPro(fila.pid, fila.plataforma, mode="fallo",
                                            error=str(e)))
     return resultado
+
+
+def es_procesable(c: ClasifPro) -> bool:
+    """Lo que la pantalla deja marcar (y cuenta como pendiente en el Inicio)."""
+    return c.mode in MODOS_MARCABLES
 
 
 def marcables(clasifs: Sequence[ClasifPro], modo: str | None = None) -> list[ClasifPro]:

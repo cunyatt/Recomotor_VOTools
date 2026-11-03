@@ -29,6 +29,7 @@ class OvokoWidget(PantallaLote):
         ("Revisar a mano", lambda c: c.mode == "avisar"),
         ("Fallos", lambda c: c.mode == "fallo"),
     )
+    FUENTE = "ovoko"
 
     def fn_clasificar(self):
         return service.clasificar_pendientes
@@ -40,7 +41,7 @@ class OvokoWidget(PantallaLote):
         return service.clave(c)
 
     def es_procesable(self, c: ClasifOvoko) -> bool:
-        return c.mode == "a_pujar"
+        return service.es_procesable(c)
 
     def fila(self, c: ClasifOvoko) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_CLASIF.get(c.mode, (c.mode, "neutro"))

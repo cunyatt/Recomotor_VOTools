@@ -26,6 +26,7 @@ class FranceCasseWidget(PantallaLote):
         ("Revisar a mano", lambda c: c.mode == "avisar"),
         ("Fallos", lambda c: c.mode == "fallo"),
     )
+    FUENTE = "francecasse"
 
     def fn_clasificar(self):
         return service.clasificar_pendientes
@@ -37,7 +38,7 @@ class FranceCasseWidget(PantallaLote):
         return str(c.id_order)
 
     def es_procesable(self, c: ClasifFC) -> bool:
-        return c.mode == "ok"
+        return service.es_procesable(c)
 
     def fila(self, c: ClasifFC) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_CLASIF.get(c.mode, (c.mode, "neutro"))

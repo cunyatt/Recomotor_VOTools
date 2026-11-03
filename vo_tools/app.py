@@ -4,7 +4,8 @@
 2. Crea la aplicación Qt con el tema guardado.
 3. Restaura las credenciales compartidas que falten (paquete del instalador).
 4. Si el PC no tiene usuario del CRM, pide el login una sola vez.
-5. Abre la ventana principal con el primer módulo.
+5. Abre la ventana principal con el primer módulo y consulta en segundo
+   plano los pendientes de cada plataforma (solo lectura).
 
 ``--comprobar`` abre la ventana y sale enseguida (sin login ni red): sirve
 para verificar que un .exe recién compilado arranca.
@@ -99,6 +100,9 @@ def main(argv: list[str] | None = None) -> int:
 
     ventana = MainWindow()
     ventana.show()
+    if not comprobar:
+        # Pendientes de cada plataforma en segundo plano (solo lectura).
+        QTimer.singleShot(0, ventana.consultar_pendientes)
     if comprobar:
         # Abrir cada módulo detecta en el .exe cualquier import que falte.
         from vo_tools.modules import modulos_visibles

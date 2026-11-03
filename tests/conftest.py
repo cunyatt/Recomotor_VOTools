@@ -18,6 +18,14 @@ def qapp():
     return app
 
 
+@pytest.fixture(autouse=True)
+def _pendientes_limpios():
+    """Cada prueba empieza sin pendientes de fondo de la anterior."""
+    yield
+    from vo_tools import pendientes
+    pendientes.reiniciar()
+
+
 @pytest.fixture
 def esperar_hilos(qapp):
     """Espera a que acaben las tareas de run_in_thread y procesa sus señales."""

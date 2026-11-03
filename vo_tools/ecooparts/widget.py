@@ -39,6 +39,7 @@ class EcoopartsEnviosWidget(PantallaLote):
         ("Revisar a mano", lambda c: c.mode == "avisar"),
         ("Fallos", lambda c: c.mode == "fallo"),
     )
+    FUENTE = "ecooparts_envios"
 
     def fn_clasificar(self):
         return service.clasificar_envios
@@ -50,7 +51,7 @@ class EcoopartsEnviosWidget(PantallaLote):
         return c.codigo_pedido
 
     def es_procesable(self, c: ClasifEnvioEc) -> bool:
-        return c.mode in service.MODOS_ENVIO or c.mode == service.MODO_ROTURA
+        return service.envio_procesable(c)
 
     def fila(self, c: ClasifEnvioEc) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_ENVIO.get(c.mode, (c.mode, "neutro"))
@@ -102,6 +103,7 @@ class EcoopartsFacturasWidget(PantallaLote):
         ("Revisar a mano", lambda c: c.mode == "avisar"),
         ("Fallos", lambda c: c.mode == "fallo"),
     )
+    FUENTE = "ecooparts_facturas"
 
     def crear_opciones(self, fila: QHBoxLayout) -> None:
         fila.addWidget(QLabel("Revisar:", objectName="Etiqueta"))
@@ -123,7 +125,7 @@ class EcoopartsFacturasWidget(PantallaLote):
         return c.codigo
 
     def es_procesable(self, c: ClasifFacturaEc) -> bool:
-        return c.mode == "a_pujar"
+        return service.factura_procesable(c)
 
     def fila(self, c: ClasifFacturaEc) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_FACTURA.get(c.mode, (c.mode, "neutro"))

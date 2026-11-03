@@ -7,7 +7,7 @@ consola con sus dos "SI".
 from __future__ import annotations
 
 from vo_tools.neryus_uwp import service
-from vo_tools.neryus_uwp.models import MODOS_MARCABLES, ClasifPro
+from vo_tools.neryus_uwp.models import ClasifPro
 from vo_tools.ui.lote import PantallaLote
 
 _ESTADO_CLASIF = {
@@ -32,6 +32,7 @@ class NeryusUwpWidget(PantallaLote):
         ("Revisar a mano", lambda c: c.mode == "avisar"),
         ("Fallos", lambda c: c.mode == "fallo"),
     )
+    FUENTE = "neryus_uwp"
 
     def fn_clasificar(self):
         return service.clasificar_pendientes
@@ -43,7 +44,7 @@ class NeryusUwpWidget(PantallaLote):
         return c.pid
 
     def es_procesable(self, c: ClasifPro) -> bool:
-        return c.mode in MODOS_MARCABLES
+        return service.es_procesable(c)
 
     def fila(self, c: ClasifPro) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_CLASIF.get(c.mode, (c.mode, "neutro"))
