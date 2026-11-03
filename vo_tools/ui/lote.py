@@ -1,0 +1,253 @@
+"""Pantalla base para los módulos "por lotes": consultar pendientes (solo
+lectura), ver la tabla clasificada y procesar los listos tras confirmar.
+
+Cada plataforma hereda de ``PantallaLote`` y solo dice qué columnas pinta,
+qué funciones de su ``service.py`` llama y cómo se agrupan los lotes a
+confirmar. Así todas las pantallas se ven y se comportan igual.
+
+La red siempre va por ``run_in_thread``; escribir solo ocurre después de
+``confirmar`` (un diálogo por lote) y se pasa ``confirmado=True`` al
+servicio.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable, Sequence
+
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QHBoxLayout,
+    QLabel,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from vo_tools.errores import describir_error
+from vo_tools.lote import ESTADO_ERROR, ESTADO_NO_VERIFICADO, ESTADO_OK, ESTADO_SIMULADO
+from vo_tools.ui.components import (
+    Button,
+    DataTable,
+    Divisor,
+    EmptyState,
+    ErrorState,
+    InfoBar,
+    LoadingState,
+    StatCard,
+    avisar,
+    cabecera_modulo,
+    confirmar,
+)
+from vo_tools.workers import run_in_thread
+
+ESTADO_RESULTADO: dict[str, tuple[str, str]] = {
+    ESTADO_OK: ("Hecho", "ok"),
+    ESTADO_SIMULADO: ("Simulado", "info"),
+    ESTADO_NO_VERIFICADO: ("Sin verificar", "aviso"),
+    ESTADO_ERROR: ("Error", "error"),
+}
+
+_MAX_LISTA_CONFIRMACION = 15
+
+
+class PantallaLote(QWidget):
+    # --- Lo que define cada plataforma -------------------------------------
+    TITULO = ""
+    SUBTITULO = ""
+    TEXTO_CONSULTAR = "Consultar pendientes"
+    TEXTO_PROCESAR = "Marcar como enviados"
+    TEXTO_SIMULACION = "Simulación (no escribe nada)"
+    TEXTO_VACIO = "Pulsa «Consultar pendientes» para ver los pedidos."
+    TEXTO_SIN_PENDIENTES = "No hay nada pendiente."
+    PIE = "Mostrando {n} pendiente(s)"
+    TEXTO_HECHO = "Enviado"  # estado de la fila tras procesarla bien
+    COLUMNAS: Sequence[str] = ()  # la última debe ser «Detalle»
+    COL_ESTADO = 2
+    COL_DESTACADA = 0
+    # (título de la tarjeta, condición sobre cada clasificación)
+    ESTADISTICAS: Sequence[tuple[str, Callable[[Any], bool]]] = ()
+
+    def fn_clasificar(self) -> Callable[..., list]:
+        """Función del servicio que clasifica (se busca al llamar, para que
+        las pruebas puedan sustituirla)."""
+        raise NotImplementedError
+
+    def fn_procesar(self) -> Callable[..., list]:
+        raise NotImplementedError
+
+    def clave(self, c: Any) -> str:
+        raise NotImplementedError
+
+    def es_procesable(self, c: Any) -> bool:
+        raise NotImplementedError
+
+    def fila(self, c: Any) -> tuple[list[str], str, str]:
+        """(celdas, texto de estado, tono) de una clasificación sin procesar.
+        La celda de ``COL_ESTADO`` se sustituye por el texto de estado."""
+        raise NotImplementedError
+
+    def lotes(self, pendientes: list) -> list[tuple[str, list]]:
+        """Grupos a confirmar por separado. Por defecto, uno solo."""
+        return [(self.TITULO.upper(), pendientes)]
+
+    def linea_confirmacion(self, c: Any) -> str:
+        return self.clave(c)
+
+    # --- Montaje -------------------------------------------------------------
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.clasifs: list = []
+        self.resultados: dict[str, Any] = {}
+        self._ocupado = False
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+        self.btn_consultar = Button(self.TEXTO_CONSULTAR, "primario", self.consultar)
+        self.btn_marcar = Button(self.TEXTO_PROCESAR, "secundario", self.marcar)
+        self.btn_marcar.setEnabled(False)
+        lay.addWidget(cabecera_modulo(self.TITULO, self.SUBTITULO,
+                                      acciones=(self.btn_marcar, self.btn_consultar)))
+
+        opciones = QHBoxLayout()
+        self.chk_simulacion = QCheckBox(self.TEXTO_SIMULACION)
+        opciones.addWidget(self.chk_simulacion)
+        opciones.addStretch(1)
+        lay.addLayout(opciones)
+
+        fila_stats = QHBoxLayout()
+        fila_stats.setSpacing(12)
+        self.stats: list[StatCard] = []
+        for titulo, _ in self.ESTADISTICAS:
+            s = StatCard(titulo)
+            self.stats.append(s)
+            fila_stats.addWidget(s)
+        lay.addLayout(fila_stats)
+
+        self.info = InfoBar()
+        lay.addWidget(self.info)
+
+        self.pila = QStackedWidget()
+        self.vacio = EmptyState(self.TEXTO_VACIO)
+        self.cargando = LoadingState()
+        self.error = ErrorState()
+        self.tabla = DataTable(self.COLUMNAS, columna_tono=self.COL_ESTADO,
+                               columna_destacada=self.COL_DESTACADA)
+        for w in (self.vacio, self.cargando, self.error, self.tabla):
+            self.pila.addWidget(w)
+        lay.addWidget(self.pila, 1)
+
+        lay.addWidget(Divisor())
+        self.pie = QLabel("", objectName="Pie")
+        lay.addWidget(self.pie)
+
+    def al_cambiar_tema(self) -> None:
+        if self.clasifs:
+            self._pintar()
+
+    # --- Consultar (solo lectura) -------------------------------------------
+
+    def consultar(self) -> None:
+        if self._ocupado:
+            return
+        self._set_ocupado(True, "Consultando…")
+        self.info.hide()
+        run_in_thread(self.fn_clasificar(),
+                      on_ok=self._al_clasificar, on_error=self._al_fallar,
+                      on_progreso=self.cargando.set_texto)
+
+    def _al_clasificar(self, clasifs: list) -> None:
+        self._set_ocupado(False)
+        self.clasifs = list(clasifs)
+        self.resultados = {}
+        self._pintar()
+        if not self.clasifs:
+            self.vacio.set_texto(self.TEXTO_SIN_PENDIENTES)
+            self.pila.setCurrentWidget(self.vacio)
+
+    # --- Procesar (escribe) -------------------------------------------------
+
+    def pendientes_de_procesar(self) -> list:
+        return [c for c in self.clasifs
+                if self.es_procesable(c) and self.clave(c) not in self.resultados]
+
+    def marcar(self) -> None:
+        if self._ocupado:
+            return
+        simulacion = self.chk_simulacion.isChecked()
+        elegidos: list = []
+        for nombre, lote in self.lotes(self.pendientes_de_procesar()):
+            if not lote:
+                continue
+            lista = "\n".join(f"  · {self.linea_confirmacion(c)}"
+                              for c in lote[:_MAX_LISTA_CONFIRMACION])
+            if len(lote) > _MAX_LISTA_CONFIRMACION:
+                lista += f"\n  … y {len(lote) - _MAX_LISTA_CONFIRMACION} más"
+            accion = (f"SIMULAR «{self.TEXTO_PROCESAR.lower()}»" if simulacion
+                      else self.TEXTO_PROCESAR)
+            if confirmar(self, f"Lote {nombre}",
+                         f"¿{accion}: {len(lote)} en {nombre}?\n\n{lista}"):
+                elegidos.extend(lote)
+        if not elegidos:
+            self.info.mostrar("No se ha procesado nada.", "info")
+            return
+        self._set_ocupado(True, "Procesando…")
+        run_in_thread(self.fn_procesar(), elegidos,
+                      confirmado=True, dry_run=simulacion,
+                      on_ok=self._al_procesar, on_error=self._al_fallar,
+                      on_progreso=self.cargando.set_texto)
+
+    def _al_procesar(self, resultados: list) -> None:
+        self._set_ocupado(False)
+        for r in resultados:
+            self.resultados[r.clave] = r
+        self._pintar()
+        ok = sum(1 for r in resultados if r.correcto)
+        mal = len(resultados) - ok
+        texto = f"{ok} correcto(s), {mal} con fallo o sin verificar."
+        tono = "ok" if not mal else "aviso"
+        self.info.mostrar(texto, tono)
+        avisar(self, self.TITULO, texto, tono)
+
+    # --- Comunes ------------------------------------------------------------
+
+    def _al_fallar(self, exc: BaseException) -> None:
+        self._set_ocupado(False)
+        texto = describir_error(exc)
+        if self.clasifs:
+            # Fallo al procesar: se mantiene la tabla con lo ya hecho.
+            self._pintar()
+            self.info.mostrar(texto, "error")
+        else:
+            self.error.set_texto(texto)
+            self.pila.setCurrentWidget(self.error)
+        avisar(self, self.TITULO, texto, "error")
+
+    def _set_ocupado(self, ocupado: bool, texto: str = "") -> None:
+        self._ocupado = ocupado
+        self.btn_consultar.setEnabled(not ocupado)
+        self.btn_marcar.setEnabled(not ocupado and bool(self.pendientes_de_procesar()))
+        if ocupado:
+            self.cargando.set_texto(texto)
+            self.pila.setCurrentWidget(self.cargando)
+
+    def _pintar(self) -> None:
+        filas, tonos = [], []
+        for c in self.clasifs:
+            celdas, estado, tono = self.fila(c)
+            r = self.resultados.get(self.clave(c))
+            if r is not None:
+                estado, tono = ESTADO_RESULTADO.get(r.estado, (r.estado, "neutro"))
+                if r.estado == ESTADO_OK:
+                    estado = self.TEXTO_HECHO
+                celdas[-1] = r.detalle  # la última columna siempre es «Detalle»
+            celdas[self.COL_ESTADO] = estado
+            filas.append(celdas)
+            tonos.append(tono)
+        self.tabla.set_filas(filas, tonos)
+        self.pila.setCurrentWidget(self.tabla)
+        self.pie.setText(self.PIE.format(n=len(self.clasifs)))
+        for s, (_, condicion) in zip(self.stats, self.ESTADISTICAS):
+            s.set_valor(sum(1 for c in self.clasifs if condicion(c)))
+        self.btn_marcar.setEnabled(not self._ocupado and bool(self.pendientes_de_procesar()))

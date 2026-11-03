@@ -9,6 +9,7 @@ import src.marketplaces.pro.client as pro
 from vo_tools.neryus_uwp import service
 from vo_tools.neryus_uwp import widget as wmod
 from vo_tools.neryus_uwp.models import ClasifPro
+from vo_tools.ui import lote as lote_ui
 
 
 def _clasifs():
@@ -110,41 +111,22 @@ def test_simulacion_no_verifica_ni_audita(pro_falso):
 # --- widget -----------------------------------------------------------------
 
 @pytest.fixture
-def pantalla(qapp, monkeypatch):
-    """Widget con run_in_thread síncrono y diálogos simulados."""
-    lanzadas = []
-
-    def run_sync(fn, *args, on_ok=None, on_error=None, on_progreso=None, **kwargs):
-        lanzadas.append((fn, args, kwargs))
-        try:
-            r = fn(*args, **kwargs)
-        except Exception as e:  # noqa: BLE001
-            on_error(e)
-        else:
-            on_ok(r)
-
-    monkeypatch.setattr(wmod, "run_in_thread", run_sync)
-    monkeypatch.setattr(wmod, "avisar", lambda *a, **k: None)
-    w = wmod.NeryusUwpWidget()
-    w.lanzadas = lanzadas
-    return w
+def pantalla(pantalla_lote):
+    return pantalla_lote(wmod.NeryusUwpWidget)
 
 
 def test_consultar_pinta_tabla_y_contadores(pantalla, monkeypatch):
     monkeypatch.setattr(service, "clasificar_pendientes", lambda: _clasifs())
     pantalla.consultar()
     assert pantalla.tabla.rowCount() == 4
-    assert pantalla.stat_neryus.valor() == "1"
-    assert pantalla.stat_uwp.valor() == "1"
-    assert pantalla.stat_revisar.valor() == "1"
-    assert pantalla.stat_fallos.valor() == "1"
+    assert [s.valor() for s in pantalla.stats] == ["1", "1", "1", "1"]
     assert pantalla.btn_marcar.isEnabled()
 
 
 def test_marcar_sin_confirmar_no_lanza_nada(pantalla, monkeypatch, pro_falso):
     monkeypatch.setattr(service, "clasificar_pendientes", lambda: _clasifs())
     pantalla.consultar()
-    monkeypatch.setattr(wmod, "confirmar", lambda *a: False)
+    monkeypatch.setattr(lote_ui, "confirmar", lambda *a: False)
     pantalla.marcar()
     assert all(fn is not service.marcar_enviados for fn, _, _ in pantalla.lanzadas)
     assert not pro_falso["neryus"] and not pro_falso["uwp"]
@@ -159,14 +141,14 @@ def test_marcar_confirma_cada_lote_por_separado(pantalla, monkeypatch, pro_falso
         titulos.append(titulo)
         return "NERYUS" in titulo  # sí a Neryus, no a UWP
 
-    monkeypatch.setattr(wmod, "confirmar", confirmar)
+    monkeypatch.setattr(lote_ui, "confirmar", confirmar)
     pantalla.marcar()
     assert titulos == ["Lote NERYUS", "Lote UWP/DESGUAZON"]
     fn, args, kwargs = pantalla.lanzadas[-1]
     assert fn is service.marcar_enviados and kwargs["confirmado"] is True
     assert [c.pid for c in args[0]] == ["1001"]
     assert pro_falso["neryus"] == [("1001", False)] and not pro_falso["uwp"]
-    assert pantalla.tabla.valor(0, wmod._COL_ESTADO) == "Enviado"
+    assert pantalla.tabla.valor(0, pantalla.COL_ESTADO) == "Enviado"
     # Aún queda el lote UWP sin marcar.
     assert pantalla.btn_marcar.isEnabled()
 
