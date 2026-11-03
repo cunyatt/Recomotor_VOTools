@@ -4,15 +4,17 @@ módulo se crea la primera vez que se abre y se reutiliza."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QSettings, QSize, Qt
+from PySide6.QtCore import QPoint, QSettings, QSize, Qt
+from PySide6.QtGui import QAction, QActionGroup
 from PySide6.QtWidgets import (
     QApplication,
-    QComboBox,
+    QBoxLayout,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -23,7 +25,7 @@ import src.crm.vo_client as vc
 from vo_tools import APP_NOMBRE, __version__
 from vo_tools.modules import ModuleDef, modulos_visibles
 from vo_tools.ui import theme
-from vo_tools.ui.components import Avatar
+from vo_tools.ui.components import Logo, Perfil
 from vo_tools.ui.iconos import icono
 
 _ROL_KEY = Qt.ItemDataRole.UserRole
@@ -76,10 +78,10 @@ class MainWindow(QMainWindow):
         lay.setSpacing(6)
 
         # Logo + nombre + botón de plegar.
-        cab = QHBoxLayout()
-        logo = QLabel("r", objectName="Logo")
-        logo.setFixedSize(40, 40)
-        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._cab = cab = QHBoxLayout()
+        cab.setContentsMargins(4, 0, 0, 0)
+        cab.setSpacing(12)
+        self.logo = logo = Logo()
         self.titulo_app = QLabel(APP_NOMBRE, objectName="TituloApp")
         self.btn_plegar = QPushButton(objectName="Plegar")
         self.btn_plegar.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -91,23 +93,13 @@ class MainWindow(QMainWindow):
         lay.addLayout(cab)
         lay.addSpacing(12)
 
-        # Usuario.
-        nombre = usuario_actual()
-        fila_usuario = QHBoxLayout()
-        self.avatar = Avatar(nombre or "?")
-        self.avatar.setToolTip(nombre or "Sin usuario de VO")
-        datos = QVBoxLayout()
-        datos.setSpacing(0)
-        self.usuario_nombre = QLabel(nombre or "Sin usuario de VO", objectName="UsuarioNombre")
-        self.usuario_rol = QLabel("VentaOnline", objectName="UsuarioRol")
-        datos.addWidget(self.usuario_nombre)
-        datos.addWidget(self.usuario_rol)
-        self._datos_usuario = QWidget()
-        self._datos_usuario.setLayout(datos)
-        fila_usuario.addWidget(self.avatar)
-        fila_usuario.addWidget(self._datos_usuario, 1)
-        lay.addLayout(fila_usuario)
-        lay.addSpacing(14)
+        # Usuario: al pulsarlo abre los ajustes (tema).
+        self.perfil = Perfil(usuario_actual(), "VentaOnline")
+        self.perfil.pulsado.connect(self.abrir_menu_perfil)
+        self.avatar = self.perfil.avatar
+        self.menu_perfil = self._crear_menu_perfil()
+        lay.addWidget(self.perfil)
+        lay.addSpacing(10)
 
         # Menú.
         self.menu = QListWidget(objectName="Menu")
@@ -137,22 +129,36 @@ class MainWindow(QMainWindow):
         self.menu.currentItemChanged.connect(self._al_cambiar_item)
         lay.addWidget(self.menu, 1)
 
-        # Pie: tema y versión.
-        self._pie = QWidget()
-        pie = QVBoxLayout(self._pie)
-        pie.setContentsMargins(0, 0, 0, 0)
-        pie.setSpacing(4)
-        pie.addWidget(QLabel("Tema", objectName="TextoLateral"))
-        self.selector_tema = QComboBox()
-        self.selector_tema.addItems(["Como Windows", "Claro", "Oscuro"])
-        self.selector_tema.setCurrentIndex(theme.MODOS.index(theme.cargar_preferencia()))
-        self.selector_tema.currentIndexChanged.connect(self._cambiar_tema)
-        pie.addWidget(self.selector_tema)
-        pie.addWidget(QLabel(f"Versión {__version__}", objectName="Version"))
+        # Pie: versión.
+        self._pie = QLabel(f"Versión {__version__}", objectName="Version")
+        self._pie.setContentsMargins(6, 0, 0, 0)
         lay.addWidget(self._pie)
 
         self._refrescar_iconos()
         return self.lateral
+
+    def _crear_menu_perfil(self) -> QMenu:
+        menu = QMenu(self)
+        cab = menu.addAction("Tema")
+        cab.setEnabled(False)
+        grupo = QActionGroup(menu)
+        grupo.setExclusive(True)
+        actual = theme.cargar_preferencia()
+        self.acciones_tema: dict[str, QAction] = {}
+        for modo, texto in zip(theme.MODOS, ("Como Windows", "Claro", "Oscuro")):
+            accion = menu.addAction(texto)
+            accion.setCheckable(True)
+            accion.setChecked(modo == actual)
+            accion.triggered.connect(lambda _=False, m=modo: self._cambiar_tema(m))
+            grupo.addAction(accion)
+            self.acciones_tema[modo] = accion
+        menu.addSeparator()
+        version = menu.addAction(f"{APP_NOMBRE} {__version__}")
+        version.setEnabled(False)
+        return menu
+
+    def abrir_menu_perfil(self) -> None:
+        self.menu_perfil.popup(self.perfil.mapToGlobal(QPoint(0, self.perfil.height() + 4)))
 
     def _refrescar_iconos(self) -> None:
         self.btn_plegar.setIcon(icono("derecha" if getattr(self, "plegado", False)
@@ -172,7 +178,12 @@ class MainWindow(QMainWindow):
         """Plegada solo quedan logo, avatar e iconos (el texto pasa al tooltip)."""
         self._plegado = plegado
         self.lateral.setFixedWidth(_ANCHO_PLEGADO if plegado else _ANCHO_ABIERTO)
-        for w in (self.titulo_app, self._datos_usuario, self._pie):
+        # Plegada no caben logo y botón en una fila: el botón baja debajo.
+        self._cab.setDirection(QBoxLayout.Direction.TopToBottom if plegado
+                               else QBoxLayout.Direction.LeftToRight)
+        self._cab.setAlignment(self.btn_plegar, Qt.AlignmentFlag.AlignHCenter if plegado
+                               else Qt.AlignmentFlag.AlignVCenter)
+        for w in (self.titulo_app, self.perfil.datos, self._pie):
             w.setVisible(not plegado)
         for i in range(self.menu.count()):
             item = self.menu.item(i)
@@ -187,11 +198,12 @@ class MainWindow(QMainWindow):
         if actual is not None and actual.data(_ROL_KEY):
             self.abrir(actual.data(_ROL_KEY))
 
-    def _cambiar_tema(self, indice: int) -> None:
-        modo = theme.MODOS[indice]
+    def _cambiar_tema(self, modo: str) -> None:
         theme.guardar_preferencia(modo)
         theme.aplicar_tema(QApplication.instance(), modo)
+        self.acciones_tema[modo].setChecked(True)
         self._refrescar_iconos()
+        self.logo.update()
         for w in self._abiertos.values():
             if hasattr(w, "al_cambiar_tema"):
                 w.al_cambiar_tema()

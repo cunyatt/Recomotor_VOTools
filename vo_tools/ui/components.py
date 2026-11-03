@@ -8,8 +8,8 @@ from __future__ import annotations
 
 from typing import Callable, Sequence
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtGui import QFont, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -271,6 +271,70 @@ class Avatar(QLabel):
         self.setObjectName("Avatar")
         self.setFixedSize(self.TAM, self.TAM)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+
+class Logo(QWidget):
+    """Logo del diseño: cuadrado redondeado blanco con la «r» negrita cursiva.
+    Se dibuja a mano: con un QLabel la letra salía fina y descentrada."""
+
+    TAM = 40
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("Logo")
+        self.setFixedSize(self.TAM, self.TAM)
+
+    def paintEvent(self, _evento) -> None:  # noqa: N802 — nombre de Qt
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        color = theme.color("lateral_texto")
+        p.setPen(QPen(color, 2.4))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawRoundedRect(QRectF(1.5, 1.5, self.width() - 3, self.height() - 3), 9, 9)
+        fuente = QFont("Segoe UI")
+        fuente.setPixelSize(int(self.height() * 0.55))
+        fuente.setWeight(QFont.Weight.Black)
+        fuente.setItalic(True)
+        p.setFont(fuente)
+        p.setPen(color)
+        # La cursiva inclina la letra a la derecha: 1 px a la izquierda la centra.
+        p.drawText(QRectF(-1, -1, self.width(), self.height()),
+                   Qt.AlignmentFlag.AlignCenter, "r")
+        p.end()
+
+
+class Perfil(QFrame):
+    """Avatar + nombre + rol de la barra lateral; al pulsarlo abre el menú de
+    ajustes del usuario (tema)."""
+
+    pulsado = Signal()
+
+    def __init__(self, nombre: str, rol: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("Perfil")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("Ajustes")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4, 6, 4, 6)
+        lay.setSpacing(12)
+        self.avatar = Avatar(nombre or "?")
+        self.nombre = QLabel(nombre or "Sin usuario de VO", objectName="UsuarioNombre")
+        self.rol = QLabel(rol, objectName="UsuarioRol")
+        self.datos = QWidget()
+        datos = QVBoxLayout(self.datos)
+        datos.setContentsMargins(0, 0, 0, 0)
+        datos.setSpacing(0)
+        datos.addWidget(self.nombre)
+        datos.addWidget(self.rol)
+        lay.addWidget(self.avatar)
+        lay.addWidget(self.datos, 1)
+
+    def mouseReleaseEvent(self, evento) -> None:  # noqa: N802 — nombre de Qt
+        if evento.button() == Qt.MouseButton.LeftButton and self.rect().contains(
+                evento.position().toPoint()):
+            self.pulsado.emit()
+        super().mouseReleaseEvent(evento)
 
 
 def cabecera_modulo(titulo: str, subtitulo: str,
