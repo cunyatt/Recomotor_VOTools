@@ -37,7 +37,8 @@ from vo_tools.lote import (
 )
 
 __all__ = ["ClasifEnvioOpisto", "clasificar_envios", "clasificar_facturas",
-           "procesar_envios", "subir_facturas", "MODOS_ENVIO"]
+           "procesar_envios", "subir_facturas", "MODOS_ENVIO", "factura_procesable",
+           "envio_procesable"]
 
 MODOS_ENVIO = ("enviar", "cancelar")
 
@@ -57,6 +58,16 @@ def _casse_id(sesion_op: oc.SesionOpisto) -> int:
 
 
 # --- Facturas ----------------------------------------------------------------
+
+def factura_procesable(p: oc.PedidoLigero) -> bool:
+    """Todo pedido con Statut=Commande se puede subir (cuenta como pendiente)."""
+    return True
+
+
+def envio_procesable(c: ClasifEnvioOpisto) -> bool:
+    """Lo que la pantalla deja marcar (y cuenta como pendiente en el Inicio)."""
+    return c.modo in MODOS_ENVIO
+
 
 def clasificar_facturas(progreso: Progreso = None) -> list[oc.PedidoLigero]:
     sesion_op = oc.SesionOpisto()

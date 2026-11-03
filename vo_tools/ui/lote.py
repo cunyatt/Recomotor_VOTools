@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from vo_tools import pendientes
 from vo_tools.errores import describir_error
 from vo_tools.lote import (
     ESTADO_ERROR,
@@ -114,6 +115,11 @@ class PantallaLote(QWidget):
     # Dentro de PantallaPestanas el título grande lo pone el contenedor.
     EN_PESTANA = False
 
+    # Clave en ``vo_tools.pendientes``: al abrirse se enseña la lista que trajo
+    # la consulta de fondo y lo que consulta o procesa la pantalla actualiza
+    # los contadores del Inicio y del menú.
+    FUENTE = ""
+
     # --- Montaje -------------------------------------------------------------
 
     def __init__(self) -> None:
@@ -165,6 +171,49 @@ class PantallaLote(QWidget):
         self.pie = QLabel("", objectName="Pie")
         lay.addWidget(self.pie)
 
+        # Versión de la lista de fondo que se enseña; deja de seguirla si la
+        # pantalla consulta con otros argumentos (p.ej. otro límite).
+        self._version_resumen = 0
+        self._sigue_resumen = True
+        self._publicando = False
+        if self.FUENTE:
+            pendientes.resumen().cambiado.connect(self._al_cambiar_resumen)
+            self._al_cambiar_resumen(self.FUENTE)
+
+    # --- Consulta de fondo (vo_tools.pendientes) ----------------------------
+
+    def _al_cambiar_resumen(self, key: str) -> None:
+        """Adopta la lista nueva de fondo si la pantalla no tiene trabajo propio
+        (ni está ocupada ni tiene resultados de procesar a la vista)."""
+        if key != self.FUENTE or self._publicando or not self._sigue_resumen:
+            return
+        estado = pendientes.resumen().estado(key)
+        if self._ocupado or self.resultados:
+            return
+        if estado.clasifs is None or estado.version == self._version_resumen:
+            if self._version_resumen == 0 and self.pila.currentWidget() is self.vacio:
+                self.vacio.set_texto("Consultando pendientes en segundo plano…"
+                                     if estado.cargando else self.TEXTO_VACIO)
+            return
+        self._version_resumen = estado.version
+        self._al_clasificar(estado.clasifs)
+        self.info.mostrar(f"Lista consultada a las {estado.hora:%H:%M}. Pulsa "
+                          f"«{self.TEXTO_CONSULTAR}» para volver a consultarla.", "info")
+
+    def _publicar_resumen(self, clasifs: list, kwargs: dict) -> None:
+        if not self.FUENTE:
+            return
+        self._sigue_resumen = kwargs == dict(pendientes.buscar(self.FUENTE).kwargs)
+        if not self._sigue_resumen:
+            return
+        r = pendientes.resumen()
+        self._publicando = True
+        try:
+            r.guardar(self.FUENTE, clasifs)
+        finally:
+            self._publicando = False
+        self._version_resumen = r.estado(self.FUENTE).version
+
     def al_cambiar_tema(self) -> None:
         if self.clasifs:
             self._pintar()
@@ -176,9 +225,15 @@ class PantallaLote(QWidget):
             return
         self._set_ocupado(True, "Consultando…")
         self.info.hide()
-        run_in_thread(self.fn_clasificar(), **self.kwargs_clasificar(),
-                      on_ok=self._al_clasificar, on_error=self._al_fallar,
+        kwargs = self.kwargs_clasificar()
+        run_in_thread(self.fn_clasificar(), **kwargs,
+                      on_ok=lambda clasifs: self._al_consultar(clasifs, kwargs),
+                      on_error=self._al_fallar,
                       on_progreso=self.cargando.set_texto)
+
+    def _al_consultar(self, clasifs: list, kwargs: dict) -> None:
+        self._al_clasificar(clasifs)
+        self._publicar_resumen(clasifs, kwargs)
 
     def _al_clasificar(self, clasifs: list) -> None:
         self._set_ocupado(False)
@@ -231,6 +286,9 @@ class PantallaLote(QWidget):
         for r in resultados:
             self.resultados[r.clave] = r
         self._pintar()
+        if self.FUENTE and self._sigue_resumen:
+            pendientes.resumen().fijar_pendientes(self.FUENTE,
+                                                  len(self.pendientes_de_procesar()))
         ok = sum(1 for r in resultados if r.correcto)
         omitidos = sum(1 for r in resultados if r.estado == ESTADO_OMITIDO)
         mal = len(resultados) - ok - omitidos

@@ -4,8 +4,8 @@ módulo se crea la primera vez que se abre y se reutiliza."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QSettings, QSize, Qt
-from PySide6.QtGui import QAction, QActionGroup
+from PySide6.QtCore import QPoint, QRectF, QSettings, QSize, Qt
+from PySide6.QtGui import QAction, QActionGroup, QFontMetrics, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -18,12 +18,13 @@ from PySide6.QtWidgets import (
     QProgressDialog,
     QPushButton,
     QStackedWidget,
+    QStyledItemDelegate,
     QVBoxLayout,
     QWidget,
 )
 
 import src.crm.vo_client as vc
-from vo_tools import APP_NOMBRE, __version__, actualizador
+from vo_tools import APP_NOMBRE, __version__, actualizador, pendientes
 from vo_tools.modules import ModuleDef, modulos_visibles
 from vo_tools.ui import theme
 from vo_tools.ui.components import Logo, Perfil, avisar, confirmar
@@ -32,6 +33,7 @@ from vo_tools.ui.iconos import icono
 
 _ROL_KEY = Qt.ItemDataRole.UserRole
 _ROL_TEXTO = Qt.ItemDataRole.UserRole + 1
+_ROL_CONTADOR = Qt.ItemDataRole.UserRole + 2  # (texto, tono) de la pastilla, o None
 _ANCHO_ABIERTO = 250
 _ANCHO_PLEGADO = 76
 
@@ -42,6 +44,47 @@ def usuario_actual() -> str:
         return vc.cargar_credenciales().username
     except Exception:  # noqa: BLE001 — sin credenciales la app abre igual
         return ""
+
+
+# Colores (fondo, texto) de la pastilla del menú por tono.
+_COLORES_CONTADOR = {"cuenta": ("avatar", "avatar_texto"), "error": ("error_fondo", "error")}
+
+
+class _DelegadoMenu(QStyledItemDelegate):
+    """Pinta el contador de pendientes del módulo como una pastilla a la
+    derecha del texto (plegado, en la esquina del icono)."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.plegado = False
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        super().paint(painter, option, index)
+        contador = index.data(_ROL_CONTADOR)
+        if not contador:
+            return
+        texto, tono = contador
+        fondo, color = _COLORES_CONTADOR[tono]
+        fuente = option.font
+        fuente.setPointSizeF(8)
+        fuente.setBold(True)
+        metricas = QFontMetrics(fuente)
+        alto = metricas.height() + 2
+        ancho = max(alto, metricas.horizontalAdvance(texto) + 10)
+        r = option.rect
+        if self.plegado:
+            caja = QRectF(r.right() - ancho - 2, r.top() + 2, ancho, alto)
+        else:
+            caja = QRectF(r.right() - ancho - 10, r.center().y() - alto / 2 + 1, ancho, alto)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(theme.color(fondo))
+        painter.drawRoundedRect(caja, alto / 2, alto / 2)
+        painter.setPen(theme.color(color))
+        painter.setFont(fuente)
+        painter.drawText(caja, Qt.AlignmentFlag.AlignCenter, texto)
+        painter.restore()
 
 
 class MainWindow(QMainWindow):
@@ -109,6 +152,8 @@ class MainWindow(QMainWindow):
         self.menu.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.menu.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.menu.setIconSize(QSize(20, 20))
+        self._delegado = _DelegadoMenu(self.menu)
+        self.menu.setItemDelegate(self._delegado)
         seccion_actual = None
         for m in self._modulos:
             if m.section != seccion_actual:
@@ -130,6 +175,9 @@ class MainWindow(QMainWindow):
             self.menu.addItem(item)
         self.menu.currentItemChanged.connect(self._al_cambiar_item)
         lay.addWidget(self.menu, 1)
+        pendientes.resumen().cambiado.connect(self._refrescar_contador)
+        for m in self._modulos:
+            self._pintar_contador(m)
 
         # Pie: versión.
         self._pie = QLabel(f"Versión {__version__}", objectName="Version")
@@ -237,6 +285,7 @@ class MainWindow(QMainWindow):
                                else Qt.AlignmentFlag.AlignVCenter)
         for w in (self.titulo_app, self.perfil.datos, self._pie):
             w.setVisible(not plegado)
+        self._delegado.plegado = plegado
         for i in range(self.menu.count()):
             item = self.menu.item(i)
             es_seccion = not item.data(_ROL_KEY)
@@ -256,9 +305,49 @@ class MainWindow(QMainWindow):
         self.acciones_tema[modo].setChecked(True)
         self._refrescar_iconos()
         self.logo.update()
+        self.menu.viewport().update()  # pastillas de pendientes con los colores nuevos
         for w in self._abiertos.values():
             if hasattr(w, "al_cambiar_tema"):
                 w.al_cambiar_tema()
+
+    # --- Pendientes (consulta de fondo) -------------------------------------
+
+    def consultar_pendientes(self) -> None:
+        """Al arrancar: cada plataforma se consulta en su hilo (solo lectura)."""
+        pendientes.resumen().actualizar()
+
+    def _refrescar_contador(self, key_fuente: str) -> None:
+        modulo = pendientes.buscar(key_fuente).modulo
+        m = next((x for x in self._modulos if x.key == modulo), None)
+        if m is not None:
+            self._pintar_contador(m)
+
+    def _pintar_contador(self, m: ModuleDef) -> None:
+        fuentes = pendientes.de_modulo(m.key)
+        item = self._item_menu(m.key)
+        if not fuentes or item is None:
+            return
+        r = pendientes.resumen()
+        total, hay_error = r.total_modulo(m.key)
+        if total:
+            contador = (str(total), "cuenta")
+        elif hay_error:
+            contador = ("!", "error")
+        else:
+            contador = None
+        item.setData(_ROL_CONTADOR, contador)
+        lineas = []
+        for f in fuentes:
+            texto = r.estado(f.key).texto()
+            lineas.append(f"{f.nombre}: {texto}" if f.nombre else texto)
+        item.setToolTip("\n".join([m.descripcion, *lineas]))
+
+    def _item_menu(self, key: str) -> QListWidgetItem | None:
+        for i in range(self.menu.count()):
+            item = self.menu.item(i)
+            if item.data(_ROL_KEY) == key:
+                return item
+        return None
 
     # --- Módulos ------------------------------------------------------------
 

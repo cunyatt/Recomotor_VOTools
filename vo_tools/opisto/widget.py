@@ -24,6 +24,7 @@ class OpistoFacturasWidget(PantallaLote):
     TEXTO_HECHO = "Tramitado"
     COLUMNAS = ("Pedido", "Cliente", "Estado", "Fecha", "Total", "Detalle")
     ESTADISTICAS = (("Pendientes de factura", lambda p: True),)
+    FUENTE = "opisto_facturas"
 
     def fn_clasificar(self):
         return service.clasificar_facturas
@@ -35,7 +36,7 @@ class OpistoFacturasWidget(PantallaLote):
         return p.id
 
     def es_procesable(self, p: oc.PedidoLigero) -> bool:
-        return True
+        return service.factura_procesable(p)
 
     def fila(self, p: oc.PedidoLigero) -> tuple[list[str], str, str]:
         return ([p.id, p.cliente, "", formato.fecha(p.fecha), formato.importe(p.total), ""],
@@ -77,6 +78,7 @@ class OpistoEnviosWidget(PantallaLote):
         ("Sin seguimiento", lambda c: c.modo == "sin_seguimiento"),
         ("Fallos", lambda c: c.modo == "fallo"),
     )
+    FUENTE = "opisto_envios"
 
     def fn_clasificar(self):
         return service.clasificar_envios
@@ -88,7 +90,7 @@ class OpistoEnviosWidget(PantallaLote):
         return c.pedido.id
 
     def es_procesable(self, c: ClasifEnvioOpisto) -> bool:
-        return c.modo in service.MODOS_ENVIO
+        return service.envio_procesable(c)
 
     def fila(self, c: ClasifEnvioOpisto) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_ENVIO.get(c.modo, (c.modo, "neutro"))

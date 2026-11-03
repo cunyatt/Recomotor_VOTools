@@ -29,6 +29,7 @@ class RicambiProWidget(PantallaLote):
         ("Revisar a mano", lambda c: c.mode == "avisar"),
         ("Fallos", lambda c: c.mode == "fallo"),
     )
+    FUENTE = "ricambipro"
 
     def fn_clasificar(self):
         return service.clasificar_pendientes
@@ -40,7 +41,7 @@ class RicambiProWidget(PantallaLote):
         return str(c.numero)
 
     def es_procesable(self, c: ClasifRP) -> bool:
-        return c.mode == "ok"
+        return service.es_procesable(c)
 
     def fila(self, c: ClasifRP) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_CLASIF.get(c.mode, (c.mode, "neutro"))

@@ -43,7 +43,8 @@ from vo_tools.lote import (
 
 __all__ = ["ClasifEnvioEc", "ClasifFacturaEc", "MODOS_ENVIO", "MODO_ROTURA",
            "LIMITES_FACTURAS", "clasificar_envios", "procesar_envios",
-           "clasificar_facturas", "subir_facturas"]
+           "clasificar_facturas", "subir_facturas", "envio_procesable",
+           "factura_procesable"]
 
 MODOS_ENVIO = ("enviado_normal", "rotura_parcial")
 MODO_ROTURA = "rotura_total"
@@ -52,6 +53,15 @@ LIMITES_FACTURAS = (20, 100, 0)
 
 
 # --- Envíos y roturas ---------------------------------------------------------
+
+def envio_procesable(c: ClasifEnvioEc) -> bool:
+    """Envíos y roturas totales: lo que la pantalla deja procesar."""
+    return c.mode in MODOS_ENVIO or c.mode == MODO_ROTURA
+
+
+def factura_procesable(c: ClasifFacturaEc) -> bool:
+    return c.mode == "a_pujar"
+
 
 def clasificar_envios(progreso: Progreso = None) -> list[ClasifEnvioEc]:
     sesion_vo = vc.SesionVO()
