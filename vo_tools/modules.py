@@ -1,0 +1,82 @@
+"""Registro de módulos: la lista de lo que aparece en el menú lateral.
+
+Cada módulo es un ``ModuleDef``. Su código solo se importa cuando alguien
+lo abre (``crear``). Los que aún no se han pasado a la app tienen
+``crear=None`` y abren un aviso que indica la opción del menú de consola
+(``Iniciar.bat``) que sigue haciendo ese trabajo.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable
+
+from PySide6.QtWidgets import QWidget
+
+from vo_tools.edicion import modulo_visible
+
+
+@dataclass(frozen=True)
+class ModuleDef:
+    key: str
+    title: str
+    subtitle: str
+    section: str
+    icon_name: str
+    area: str  # "VO" | "Marketplaces" | "Común"
+    descripcion: str
+    crear: Callable[[], QWidget] | None = None
+    # Para los pendientes de migrar: dónde está hoy en el menú de consola.
+    en_consola: str = ""
+
+    @property
+    def migrado(self) -> bool:
+        return self.crear is not None
+
+
+def _crear_inicio() -> QWidget:
+    from vo_tools.inicio.widget import InicioWidget
+    return InicioWidget()
+
+
+def _crear_neryus_uwp() -> QWidget:
+    from vo_tools.neryus_uwp.widget import NeryusUwpWidget
+    return NeryusUwpWidget()
+
+
+MODULOS: tuple[ModuleDef, ...] = (
+    ModuleDef("inicio", "Inicio", "Resumen de módulos", "General", "inicio", "Común",
+              "Accesos a todos los módulos.", crear=_crear_inicio),
+    ModuleDef("opisto", "Opisto", "Facturas y envíos", "Plataformas", "factura",
+              "Marketplaces",
+              "Subir facturas de VO a Opisto y marcar pedidos como enviados.",
+              en_consola="Iniciar.bat → 1) Opisto"),
+    ModuleDef("ecooparts", "Ecooparts", "Envíos, roturas y facturas", "Plataformas",
+              "envio", "Marketplaces",
+              "Marcar enviados o rotura de stock y subir facturas de pedidos enviados.",
+              en_consola="Iniciar.bat → 2) Ecooparts"),
+    ModuleDef("ricambipro", "RicambiPro", "Envíos", "Plataformas", "envio",
+              "Marketplaces", "Marcar pedidos como enviados con su seguimiento.",
+              en_consola="Iniciar.bat → 3) RicambiPro"),
+    ModuleDef("francecasse", "FranceCasse", "Envíos", "Plataformas", "envio",
+              "Marketplaces", "Marcar pedidos como enviados con su seguimiento.",
+              en_consola="Iniciar.bat → 4) FranceCasse"),
+    ModuleDef("neryus_uwp", "Neryus / UWP", "Pendientes de embalado", "Plataformas",
+              "envio", "Marketplaces",
+              "Clasifica los pendientes de PRO contra Almacén y los marca como enviados.",
+              crear=_crear_neryus_uwp),
+    ModuleDef("ovoko", "Ovoko", "Reembolsos", "Plataformas", "reembolso",
+              "Marketplaces", "Revisar y procesar los reembolsos pendientes.",
+              en_consola="Iniciar.bat → 6) Ovoko"),
+)
+
+
+def modulos_visibles() -> list[ModuleDef]:
+    return [m for m in MODULOS if modulo_visible(m.key)]
+
+
+def buscar(key: str) -> ModuleDef:
+    for m in MODULOS:
+        if m.key == key:
+            return m
+    raise KeyError(key)
