@@ -44,3 +44,5 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\VOTools.exe"; Tasks: escritor
 
 [Run]
 Filename: "{app}\VOTools.exe"; Description: "Abrir VOTools"; Flags: nowait postinstall skipifsilent
+; Actualización desde la app (/SILENT): volver a abrirla al acabar.
+Filename: "{app}\VOTools.exe"; Flags: nowait; Check: WizardSilent

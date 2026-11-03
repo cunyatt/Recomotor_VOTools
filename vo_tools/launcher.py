@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMenu,
+    QProgressDialog,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -22,10 +23,11 @@ from PySide6.QtWidgets import (
 )
 
 import src.crm.vo_client as vc
-from vo_tools import APP_NOMBRE, __version__
+from vo_tools import APP_NOMBRE, __version__, actualizador
 from vo_tools.modules import ModuleDef, modulos_visibles
 from vo_tools.ui import theme
-from vo_tools.ui.components import Logo, Perfil
+from vo_tools.ui.components import Logo, Perfil, avisar, confirmar
+from vo_tools.workers import run_in_thread
 from vo_tools.ui.iconos import icono
 
 _ROL_KEY = Qt.ItemDataRole.UserRole
@@ -153,9 +155,59 @@ class MainWindow(QMainWindow):
             grupo.addAction(accion)
             self.acciones_tema[modo] = accion
         menu.addSeparator()
+        menu.addAction("Buscar actualizaciones").triggered.connect(
+            lambda: self.buscar_actualizaciones(manual=True))
         version = menu.addAction(f"{APP_NOMBRE} {__version__}")
         version.setEnabled(False)
         return menu
+
+    # --- Actualizaciones ----------------------------------------------------
+
+    def buscar_actualizaciones(self, *, manual: bool = False) -> None:
+        """Al arrancar (manual=False) solo molesta si hay versión nueva; los
+        fallos de red se callan para no frenar a nadie sin internet."""
+        def error(e: BaseException) -> None:
+            if manual:
+                avisar(self, "Actualizaciones",
+                       f"No se ha podido comprobar si hay versión nueva.\n\n{e}", "aviso")
+
+        run_in_thread(actualizador.buscar,
+                      on_ok=lambda nueva: self._ofrecer_actualizacion(nueva, manual),
+                      on_error=error)
+
+    def _ofrecer_actualizacion(self, nueva, manual: bool) -> None:
+        if nueva is None:
+            if manual:
+                texto = ("Ya tienes la última versión." if actualizador.leer_token()
+                         else "Este PC no tiene acceso a las actualizaciones "
+                              "(falta cred_actualizaciones.json).")
+                avisar(self, "Actualizaciones", f"{texto}\n\n{APP_NOMBRE} {__version__}")
+            return
+        notas = f"\n\nNovedades:\n{nueva.notas.strip()}" if nueva.notas.strip() else ""
+        if not confirmar(self, "Nueva versión de VOTools",
+                         f"Hay una versión nueva: {nueva.version} (tienes {__version__}).{notas}"
+                         "\n\n¿Descargarla e instalarla ahora? VOTools se cerrará y "
+                         "volverá a abrirse sola al acabar."):
+            return
+        espera = QProgressDialog("Descargando la versión nueva…", "", 0, 100, self)
+        espera.setWindowTitle("Actualizando VOTools")
+        espera.setCancelButton(None)
+        espera.setWindowModality(Qt.WindowModality.WindowModal)
+        espera.setMinimumDuration(0)
+        espera.show()
+
+        def ok(ruta) -> None:
+            espera.close()
+            actualizador.lanzar_instalador(ruta)
+            QApplication.instance().quit()
+
+        def error(e: BaseException) -> None:
+            espera.close()
+            avisar(self, "Actualizaciones", f"No se ha podido descargar la versión nueva.\n\n{e}",
+                   "error")
+
+        run_in_thread(actualizador.descargar, nueva, on_ok=ok, on_error=error,
+                      on_progreso=lambda pct: espera.setValue(int(pct)))
 
     def abrir_menu_perfil(self) -> None:
         self.menu_perfil.popup(self.perfil.mapToGlobal(QPoint(0, self.perfil.height() + 4)))

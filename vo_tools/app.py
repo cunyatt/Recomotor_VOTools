@@ -105,6 +105,9 @@ def main(argv: list[str] | None = None) -> int:
         for m in modulos_visibles():
             ventana.abrir(m.key)
         QTimer.singleShot(800, app.quit)
+    elif getattr(sys, "frozen", False):
+        # Solo en el .exe: desde el código fuente se actualiza con git pull.
+        QTimer.singleShot(2000, ventana.buscar_actualizaciones)
     codigo = app.exec()
     _cerrar_limpio(app, ventana)
     return codigo
