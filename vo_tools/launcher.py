@@ -1,9 +1,10 @@
-"""Ventana principal: barra lateral con los módulos y la zona donde se abre
-cada uno. Cada módulo se crea la primera vez que se abre y se reutiliza."""
+"""Ventana principal: barra lateral verde con los módulos (plegable a solo
+iconos, como el diseño Recomotor) y la zona donde se abre cada uno. Cada
+módulo se crea la primera vez que se abre y se reutiliza."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings, QSize, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -12,25 +13,41 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QPushButton,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
+import src.crm.vo_client as vc
 from vo_tools import APP_NOMBRE, __version__
 from vo_tools.modules import ModuleDef, modulos_visibles
 from vo_tools.ui import theme
+from vo_tools.ui.components import Avatar
+from vo_tools.ui.iconos import icono
 
 _ROL_KEY = Qt.ItemDataRole.UserRole
+_ROL_TEXTO = Qt.ItemDataRole.UserRole + 1
+_ANCHO_ABIERTO = 250
+_ANCHO_PLEGADO = 76
+
+
+def usuario_actual() -> str:
+    """Usuario de VO/CRM guardado en cred.json (solo lectura local, sin red)."""
+    try:
+        return vc.cargar_credenciales().username
+    except Exception:  # noqa: BLE001 — sin credenciales la app abre igual
+        return ""
 
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle(f"{APP_NOMBRE} {__version__}")
-        self.resize(1200, 760)
+        self.resize(1280, 800)
         self._modulos = modulos_visibles()
         self._abiertos: dict[str, QWidget] = {}
+        self._ajustes = QSettings("RecomotorAHK", APP_NOMBRE)
 
         central = QWidget(objectName="Fondo")
         lay = QHBoxLayout(central)
@@ -40,53 +57,131 @@ class MainWindow(QMainWindow):
         self._zona = QStackedWidget()
         contenedor = QWidget(objectName="Fondo")
         lay_zona = QVBoxLayout(contenedor)
-        lay_zona.setContentsMargins(28, 22, 28, 22)
+        lay_zona.setContentsMargins(40, 28, 40, 24)
         lay_zona.addWidget(self._zona)
         lay.addWidget(contenedor, 1)
         self.setCentralWidget(central)
 
+        self.set_plegado(self._ajustes.value("lateral_plegado", False, type=bool),
+                         guardar=False)
         self.abrir(self._modulos[0].key)
 
     # --- Barra lateral ------------------------------------------------------
 
     def _crear_lateral(self) -> QWidget:
-        lateral = QWidget(objectName="Lateral")
-        lateral.setFixedWidth(230)
-        lay = QVBoxLayout(lateral)
-        lay.setContentsMargins(6, 12, 6, 10)
-        lay.addWidget(QLabel(APP_NOMBRE, objectName="TituloApp"))
+        self.lateral = QWidget(objectName="Lateral")
+        self.lateral.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(self.lateral)
+        lay.setContentsMargins(14, 18, 14, 14)
+        lay.setSpacing(6)
 
+        # Logo + nombre + botón de plegar.
+        cab = QHBoxLayout()
+        logo = QLabel("r", objectName="Logo")
+        logo.setFixedSize(40, 40)
+        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.titulo_app = QLabel(APP_NOMBRE, objectName="TituloApp")
+        self.btn_plegar = QPushButton(objectName="Plegar")
+        self.btn_plegar.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_plegar.setToolTip("Plegar / desplegar el menú")
+        self.btn_plegar.clicked.connect(lambda: self.set_plegado(not self.plegado))
+        cab.addWidget(logo)
+        cab.addWidget(self.titulo_app, 1)
+        cab.addWidget(self.btn_plegar)
+        lay.addLayout(cab)
+        lay.addSpacing(12)
+
+        # Usuario.
+        nombre = usuario_actual()
+        fila_usuario = QHBoxLayout()
+        self.avatar = Avatar(nombre or "?")
+        self.avatar.setToolTip(nombre or "Sin usuario de VO")
+        datos = QVBoxLayout()
+        datos.setSpacing(0)
+        self.usuario_nombre = QLabel(nombre or "Sin usuario de VO", objectName="UsuarioNombre")
+        self.usuario_rol = QLabel("VentaOnline", objectName="UsuarioRol")
+        datos.addWidget(self.usuario_nombre)
+        datos.addWidget(self.usuario_rol)
+        self._datos_usuario = QWidget()
+        self._datos_usuario.setLayout(datos)
+        fila_usuario.addWidget(self.avatar)
+        fila_usuario.addWidget(self._datos_usuario, 1)
+        lay.addLayout(fila_usuario)
+        lay.addSpacing(14)
+
+        # Menú.
         self.menu = QListWidget(objectName="Menu")
         self.menu.setCursor(Qt.CursorShape.PointingHandCursor)
         self.menu.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.menu.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.menu.setIconSize(QSize(20, 20))
         seccion_actual = None
         for m in self._modulos:
             if m.section != seccion_actual:
                 seccion_actual = m.section
-                cab = QListWidgetItem(m.section.upper())
-                cab.setFlags(Qt.ItemFlag.NoItemFlags)
-                fuente = cab.font()
+                cab_sec = QListWidgetItem(m.section.upper())
+                cab_sec.setFlags(Qt.ItemFlag.NoItemFlags)
+                cab_sec.setData(_ROL_TEXTO, m.section.upper())
+                fuente = cab_sec.font()
                 fuente.setPointSizeF(8)
                 fuente.setBold(True)
-                cab.setFont(fuente)
-                self.menu.addItem(cab)
-            item = QListWidgetItem(m.title if m.migrado else f"{m.title} (consola)")
+                cab_sec.setFont(fuente)
+                self.menu.addItem(cab_sec)
+            texto = m.title if m.migrado else f"{m.title} (consola)"
+            item = QListWidgetItem(texto)
             item.setData(_ROL_KEY, m.key)
+            item.setData(_ROL_TEXTO, texto)
             item.setToolTip(m.descripcion if m.migrado
                             else f"{m.descripcion}\nTodavía en {m.en_consola}")
             self.menu.addItem(item)
         self.menu.currentItemChanged.connect(self._al_cambiar_item)
         lay.addWidget(self.menu, 1)
 
-        lay.addWidget(QLabel("Tema", objectName="TextoSuave"))
+        # Pie: tema y versión.
+        self._pie = QWidget()
+        pie = QVBoxLayout(self._pie)
+        pie.setContentsMargins(0, 0, 0, 0)
+        pie.setSpacing(4)
+        pie.addWidget(QLabel("Tema", objectName="TextoLateral"))
         self.selector_tema = QComboBox()
         self.selector_tema.addItems(["Como Windows", "Claro", "Oscuro"])
         self.selector_tema.setCurrentIndex(theme.MODOS.index(theme.cargar_preferencia()))
         self.selector_tema.currentIndexChanged.connect(self._cambiar_tema)
-        lay.addWidget(self.selector_tema)
-        lay.addWidget(QLabel(f"Versión {__version__}", objectName="Version"))
-        return lateral
+        pie.addWidget(self.selector_tema)
+        pie.addWidget(QLabel(f"Versión {__version__}", objectName="Version"))
+        lay.addWidget(self._pie)
+
+        self._refrescar_iconos()
+        return self.lateral
+
+    def _refrescar_iconos(self) -> None:
+        self.btn_plegar.setIcon(icono("derecha" if getattr(self, "plegado", False)
+                                      else "izquierda", "primario", 14))
+        for i in range(self.menu.count()):
+            item = self.menu.item(i)
+            key = item.data(_ROL_KEY)
+            if key:
+                m = next(x for x in self._modulos if x.key == key)
+                item.setIcon(icono(m.icon_name, "lateral_texto"))
+
+    @property
+    def plegado(self) -> bool:
+        return getattr(self, "_plegado", False)
+
+    def set_plegado(self, plegado: bool, *, guardar: bool = True) -> None:
+        """Plegada solo quedan logo, avatar e iconos (el texto pasa al tooltip)."""
+        self._plegado = plegado
+        self.lateral.setFixedWidth(_ANCHO_PLEGADO if plegado else _ANCHO_ABIERTO)
+        for w in (self.titulo_app, self._datos_usuario, self._pie):
+            w.setVisible(not plegado)
+        for i in range(self.menu.count()):
+            item = self.menu.item(i)
+            es_seccion = not item.data(_ROL_KEY)
+            item.setText("" if plegado else item.data(_ROL_TEXTO))
+            item.setHidden(plegado and es_seccion)
+        self._refrescar_iconos()
+        if guardar:
+            self._ajustes.setValue("lateral_plegado", plegado)
 
     def _al_cambiar_item(self, actual: QListWidgetItem | None, _previo) -> None:
         if actual is not None and actual.data(_ROL_KEY):
@@ -96,6 +191,10 @@ class MainWindow(QMainWindow):
         modo = theme.MODOS[indice]
         theme.guardar_preferencia(modo)
         theme.aplicar_tema(QApplication.instance(), modo)
+        self._refrescar_iconos()
+        for w in self._abiertos.values():
+            if hasattr(w, "al_cambiar_tema"):
+                w.al_cambiar_tema()
 
     # --- Módulos ------------------------------------------------------------
 

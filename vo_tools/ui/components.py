@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Callable, Sequence
 
 from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -179,18 +180,29 @@ class ErrorState(_Estado):
 
 
 class DataTable(QTableWidget):
-    """Tabla de solo lectura. ``set_filas`` acepta, por fila, un tono opcional
-    que colorea la columna ``columna_tono`` con la paleta activa."""
+    """Tabla de solo lectura al estilo del diseño Recomotor: cabecera gris,
+    filas altas separadas por una línea.
+
+    ``set_filas`` acepta, por fila, un tono opcional: la columna
+    ``columna_tono`` se pinta como estado («● En curs») en ese color. La
+    columna ``columna_destacada`` (el identificador) va en verde y negrita.
+    """
+
+    ALTO_FILA = 52
 
     def __init__(self, columnas: Sequence[str], columna_tono: int | None = None,
+                 columna_destacada: int | None = None,
                  parent: QWidget | None = None) -> None:
         super().__init__(0, len(columnas), parent)
         self.setHorizontalHeaderLabels(list(columnas))
         self.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.setAlternatingRowColors(True)
+        self.setAlternatingRowColors(False)
         self.verticalHeader().setVisible(False)
+        self.verticalHeader().setDefaultSectionSize(self.ALTO_FILA)
         self.setShowGrid(False)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._columna_destacada = columna_destacada
         cab = self.horizontalHeader()
         cab.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         cab.setStretchLastSection(True)
@@ -204,15 +216,23 @@ class DataTable(QTableWidget):
         self.setRowCount(len(filas))
         for r, fila in enumerate(filas):
             for c, valor in enumerate(fila):
-                item = QTableWidgetItem(str(valor))
-                if tonos and tonos[r] and c == self._columna_tono:
-                    item.setForeground(theme.color(tonos[r]))
+                texto = str(valor)
+                tono = tonos[r] if tonos else None
+                es_estado = tono and c == self._columna_tono
+                item = QTableWidgetItem(f"●  {texto}" if es_estado else texto)
+                item.setData(Qt.ItemDataRole.UserRole, texto)
+                if es_estado or c == self._columna_destacada:
+                    item.setForeground(theme.color(tono if es_estado else "destacado"))
+                    fuente = item.font()
+                    fuente.setWeight(QFont.Weight.DemiBold)
+                    item.setFont(fuente)
                 self.setItem(r, c, item)
         self.setSortingEnabled(True)
 
     def valor(self, fila: int, columna: int) -> str:
+        """Texto de la celda sin el punto de estado."""
         item = self.item(fila, columna)
-        return item.text() if item else ""
+        return item.data(Qt.ItemDataRole.UserRole) if item else ""
 
 
 # --- Diálogos nativos (QMessageBox) -----------------------------------------
@@ -234,10 +254,41 @@ def avisar(parent: QWidget | None, titulo: str, texto: str, tono: str = "info") 
     QMessageBox(icono, titulo, texto, QMessageBox.StandardButton.Ok, parent).exec()
 
 
-def cabecera_modulo(titulo: str, subtitulo: str) -> QWidget:
+class Divisor(QFrame):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("Divisor")
+        self.setFrameShape(QFrame.Shape.NoFrame)
+
+
+class Avatar(QLabel):
+    """Círculo con la inicial del usuario."""
+
+    TAM = 40
+
+    def __init__(self, nombre: str, parent: QWidget | None = None) -> None:
+        super().__init__((nombre.strip()[:1] or "?").upper(), parent)
+        self.setObjectName("Avatar")
+        self.setFixedSize(self.TAM, self.TAM)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+
+def cabecera_modulo(titulo: str, subtitulo: str,
+                    acciones: Sequence[QWidget] = ()) -> QWidget:
+    """Título grande, subtítulo, botones a la derecha y línea debajo."""
     w = QWidget()
     lay = QVBoxLayout(w)
-    lay.setContentsMargins(0, 0, 0, 8)
-    lay.addWidget(QLabel(titulo, objectName="TituloModulo"))
-    lay.addWidget(QLabel(subtitulo, objectName="Subtitulo"))
+    lay.setContentsMargins(0, 0, 0, 14)
+    lay.setSpacing(4)
+    fila = QHBoxLayout()
+    textos = QVBoxLayout()
+    textos.setSpacing(2)
+    textos.addWidget(QLabel(titulo, objectName="TituloModulo"))
+    textos.addWidget(QLabel(subtitulo, objectName="Subtitulo"))
+    fila.addLayout(textos, 1)
+    for accion in acciones:
+        fila.addWidget(accion, alignment=Qt.AlignmentFlag.AlignTop)
+    lay.addLayout(fila)
+    lay.addSpacing(12)
+    lay.addWidget(Divisor())
     return w
