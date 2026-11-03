@@ -6,8 +6,9 @@ RecomotorTools: PyInstaller para el `.exe` e Inno Setup para el instalador.
 ## Qué hace falta (solo en el PC que compila)
 
 - Python 3 con `pip install -r requirements-dev.txt` (lo hace el `.bat`).
-- [Inno Setup 6](https://jrsoftware.org/isinfo.php) para generar el instalador.
-  Sin él se genera igualmente el `.exe` en `dist\VOTools\`.
+- [Inno Setup 7](https://jrsoftware.org/isdl.php) (el instalador x64 recomendado; el 6
+  también sirve) para generar el instalador. Sin él se genera igualmente el `.exe` en
+  `dist\VOTools\`.
 - Las credenciales **compartidas** guardadas en este PC (`set_Credenciales_*.bat`):
   Opisto, Ecooparts, RicambiPro, FranceCasse, PRO (Neryus/UWP) y Ovoko. Las que
   falten no irán en el instalador y el `.bat` lo avisa.

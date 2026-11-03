@@ -31,9 +31,15 @@ start "" /wait "dist\VOTools\VOTools.exe" --comprobar
 if errorlevel 1 goto :error
 echo El .exe arranca bien: dist\VOTools\VOTools.exe
 
-set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
-if not exist "%ISCC%" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
-if exist "%ISCC%" (
+rem Inno Setup 7 (recomendado) o 6, instalado para todos o solo para este usuario.
+set "ISCC="
+for %%D in ("%ProgramFiles%\Inno Setup 7" "%ProgramFiles(x86)%\Inno Setup 7" "%LOCALAPPDATA%\Programs\Inno Setup 7" "%ProgramFiles(x86)%\Inno Setup 6" "%ProgramFiles%\Inno Setup 6" "%LOCALAPPDATA%\Programs\Inno Setup 6") do (
+    if not defined ISCC if exist "%%~D\ISCC.exe" set "ISCC=%%~D\ISCC.exe"
+)
+if not defined ISCC for /f "delims=" %%I in ('where ISCC.exe 2^>nul') do if not defined ISCC set "ISCC=%%I"
+rem Fuera del bloque: la ruta puede llevar "(x86)" y cerraria el parentesis.
+if defined ISCC echo Inno Setup: "%ISCC%"
+if defined ISCC (
     echo.
     echo --- Inno Setup ---
     "%ISCC%" VOTools.iss
@@ -42,7 +48,7 @@ if exist "%ISCC%" (
     echo Listo: Output\VOTools_Setup.exe
 ) else (
     echo.
-    echo No se encuentra Inno Setup 6. Instalalo y abre VOTools.iss -^> Compile,
+    echo No se encuentra Inno Setup 7 ni 6. Instalalo y abre VOTools.iss -^> Compile,
     echo o vuelve a lanzar este .bat: saldra Output\VOTools_Setup.exe
 )
 echo.
