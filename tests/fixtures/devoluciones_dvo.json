@@ -1,0 +1,16 @@
+{
+  "success": true,
+  "data": {
+    "devoluciones": [
+      {
+        "id": 501,
+        "numero": "DVO-99002",
+        "piezas": [
+          {"id_referencia_plataforma": "725001"},
+          {"id_referencia_plataforma": "725002"}
+        ]
+      }
+    ]
+  },
+  "message": "OK"
+}

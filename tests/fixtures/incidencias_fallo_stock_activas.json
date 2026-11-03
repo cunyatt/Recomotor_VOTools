@@ -1,0 +1,34 @@
+{
+  "success": true,
+  "data": {
+    "incidencias": {
+      "items": [],
+      "total_items": 0
+    },
+    "activas": [
+      {
+        "id": 7857,
+        "venta_id": 99006,
+        "tipo_incidencia_id": 5,
+        "tipo_incidencia": {"id": 5, "nombre": "Fallo de stock"},
+        "estado_incidencia_id": 1,
+        "estado": {"id": 1, "nombre": "Abierta"},
+        "piezas": [
+          {"id_referencia_plataforma": "642499"}
+        ],
+        "steps": [
+          {
+            "id": 80020,
+            "incidencia_id": 7857,
+            "incidencia_step_id": 41,
+            "checked": true,
+            "comentario": "Fallo de stock. El proveedor no dispone de la pieza.",
+            "step": {"id": 41, "nombre": "Descripcion del problema:"}
+          }
+        ]
+      }
+    ],
+    "reports": []
+  },
+  "message": "OK"
+}

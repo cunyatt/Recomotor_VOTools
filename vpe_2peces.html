@@ -1,0 +1,100 @@
+<!-- Fixture reduït i anonimitzat de la fitxa ?pag=vpe d'Ecooparts.
+     Conté només la taula de peces amb 2 files, cada una amb el seu (codi, refprod)
+     diferents, per validar que el parseig per fila no creua dades entre peces.
+     A la pàgina real, dins l'onclick de "Copiar URL solicitud reseña" els '&' venen
+     escapats com a '&amp;'; es manté igual aquí a propòsit perquè el parser ho cobreixi.
+     Inclou també el <select id="estado"> i els inputs de transport que obtener_piezas_vpe
+     ha de llegir. -->
+<div class="col-xl-6">
+  <div class="px-0">
+    <div class="row px-0">
+      <div class="mb-2 col-12 col-lg-8">
+        <div class="form-floating">
+          <select class="form-control" id="estado" name="estado">
+            <option value="1">Pendiente de pago</option>
+            <option value="2" selected>Pagado</option>
+            <option value="3">Enviado</option>
+            <option disabled value="4">Cancelado</option>
+          </select>
+          <label class="fw-bold">Estado</label>
+        </div>
+      </div>
+      <div class="mb-2 col-12 col-lg-4">
+        <div class="form-floating">
+          <input id="transenvven" name="transportista" type="text" value="" class="form-control ">
+          <label class=" fw-bold">Transportista</label>
+        </div>
+      </div>
+      <div class="mb-2 col-12 col-lg-4">
+        <div class="form-floating">
+          <input id="transenvventracknum" class="form-control" name=" tracking núm." type="text" value="">
+          <label class="fw-bold">Tracking núm</label>
+        </div>
+      </div>
+      <div class="mb-2 col-12 col-lg-8">
+        <div class="form-floating">
+          <input class="form-control " name=" tracking URL" id="transenvventrackurl" type="text" value="">
+          <label class="fw-bold">Tracking URL </label>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<table>
+  <thead>
+    <tr>
+      <th>Pieza</th>
+      <th></th>
+      <th style="padding-right: 12px;">Total</th>
+    </tr>
+  </thead>
+  <tbody class="card-table__body card-table__body--merge-rows">
+    <tr>
+      <td>
+        <a href="/recambio-automovil-segunda-mano/marca/modelo/55750092_-ref1-marca-modelo.html">725262 - Pieza de prueba U</a>
+        <a href="javascript:void(0);" onclick="
+            var dummy = document.createElement(`input`);
+            var url = `ecooparts.com/?pag=cue&amp;irapag=account_orders&amp;pedidoRef=UkVGMQ==&amp;idelemento=0&amp;idProducto=725262&amp;estrella=`;
+            document.body.appendChild(dummy);
+            dummy.setAttribute(`value`, url);
+            dummy.select();
+            document.execCommand(`copy`);
+            document.body.removeChild(dummy);
+            alert(`URL solicitud reseña copiada con éxito`);" style="display: inline;">
+          <p style="width: max-content; margin: 0; color:#5B9F0C;">Copiar URL solicitud reseña</p>
+        </a>
+      </td>
+      <td style="text-align: right;">
+        <button class="btn btn-primary btn-sm" onclick="viewPage('?pag=cpd',{'refped':'EP00000000001','refprod':55750092},true)" id="">Solicitar cancelación</button>
+      </td>
+      <td>10,00 €</td>
+    </tr>
+    <tr>
+      <td>
+        <a href="/recambio-automovil-segunda-mano/marca/modelo/66660001_-ref2-marca-modelo.html">831761 - Pieza de prueba D</a>
+        <a href="javascript:void(0);" onclick="
+            var dummy = document.createElement(`input`);
+            var url = `ecooparts.com/?pag=cue&amp;irapag=account_orders&amp;pedidoRef=UkVGMQ==&amp;idelemento=0&amp;idProducto=831761&amp;estrella=`;
+            document.body.appendChild(dummy);
+            dummy.setAttribute(`value`, url);
+            dummy.select();
+            document.execCommand(`copy`);
+            document.body.removeChild(dummy);
+            alert(`URL solicitud reseña copiada con éxito`);" style="display: inline;">
+          <p style="width: max-content; margin: 0; color:#5B9F0C;">Copiar URL solicitud reseña</p>
+        </a>
+      </td>
+      <td style="text-align: right;">
+        <button class="btn btn-primary btn-sm" onclick="viewPage('?pag=cpd',{'refped':'EP00000000001','refprod':66660001},true)" id="">Solicitar cancelación</button>
+      </td>
+      <td>20,00 €</td>
+    </tr>
+  </tbody>
+  <tfoot id="tablePedido">
+    <tr style="border-top:inherit"><th colspan="2">Subtotal</th><td style="text-align:right">30,00 €</td></tr>
+    <tr><th colspan="2">Transporte</th><td style="text-align:right" id="precioEnvio">5,00<span> €</span></td></tr>
+    <tr><th colspan="2">Impuesto</th><td style="text-align:right">7,35 €</td></tr>
+    <tr><th colspan="2" class="fw-bold">Total</th><td style="text-align:right">42,35 €</td></tr>
+  </tfoot>
+</table>

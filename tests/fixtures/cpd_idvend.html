@@ -1,0 +1,37 @@
+<!-- Fixture mínim de la pàgina ?pag=cpd d'Ecooparts (anonimitzat).
+     idvend és una variable JS a confirmDevolverTrue(), no un hidden input.
+     idped i idprod vénen com a paràmetres base64 de confirmDevolverTrue().
+     El valor idvend='88001' és fictici (el real és base64). -->
+<div id="content">
+<div class="card">
+    <div class="card-header">
+        <h5 style="display: inline;">Cancelar artículo</h5>
+    </div>
+    <div class="card-body row">
+        <div class="col-12 col-lg-6">
+            <div id="p-3" class="row">
+                <button onclick="confirmDevolverTrue('dGVzdA==','dGVzdA==')"
+                        id="confirmButton">Confirmar devolución</button>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+    function confirmDevolverTrue(idped, idprod) {
+        var idvend = '88001';
+        $.ajax({
+            url: "/ajax/aj_add_producto_devolucion.php",
+            type: "POST",
+            data: {
+                idped: idped,
+                idprod: idprod,
+                type: type,
+                idvend: idvend,
+                det: det,
+                agent: agent,
+                imagenes: imagenes
+            }
+        });
+    }
+</script>
+</div>

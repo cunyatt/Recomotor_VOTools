@@ -1,0 +1,79 @@
+========================================================
+  OPISTO / VENTAONLINE — Facturas y envíos
+========================================================
+
+Qué hace este programa
+-----------------------
+- Sube a Opisto la factura de un pedido (la busca sola en VentaOnline,
+  la descarga, y la sube a Opisto marcando el pedido como tramitado).
+- Marca un pedido como "enviado" en Opisto y avisa por email al
+  cliente, cuando ya tiene el transportista/nº de seguimiento cargado.
+
+Puede hacerlo pedido a pedido, o mirar solo él qué pedidos están
+pendientes y subirlos/marcarlos todos de golpe (siempre pidiendo
+confirmación antes de escribir nada).
+
+
+PRIMERA VEZ — instalación (solo una vez por ordenador)
+--------------------------------------------------------
+1. Haz doble clic en "Instalar.bat".
+   - Si te dice que no encuentra Python, sigue las instrucciones que
+     te da en pantalla (instalar Python desde python.org, marcando la
+     casilla "Add python.exe to PATH"), y vuelve a hacer doble clic en
+     Instalar.bat.
+
+2. Haz doble clic en "set_Credenciales_Opisto.bat".
+   - Te pedirá el usuario y contraseña de la cuenta de Opisto Connect
+     (es una cuenta compartida — pregúntasela a quien te ha dado este
+     programa si no la tienes).
+   - El "Id de cuenta" puedes dejarlo en blanco, usa el de siempre
+     (6245) por defecto.
+
+3. Haz doble clic en "set_Credenciales_VO.bat".
+   - Te pedirá TU PROPIO usuario y contraseña de VentaOnline/CRM (el
+     mismo que usas para entrar en ventaonline.recomotor.com).
+   - Si ya usas RecomotorTools en este mismo ordenador, puede que ya
+     detecte un login guardado y te pregunte si quieres sobrescribirlo
+     — si no sabes, di que no (N) y sigue usando el que ya había.
+
+Con esto queda instalado. No hace falta repetir estos 3 pasos otra vez
+en el mismo ordenador (a menos que cambie la contraseña).
+
+
+USO DIARIO
+-----------
+Haz doble clic en "Iniciar.bat". Se abre un menú con números:
+
+  1) Ver facturas pendientes de subir
+     Solo mira, no cambia nada.
+
+  2) Subir TODAS las facturas pendientes
+     Te enseña la lista completa y pide confirmar UNA vez ("escribe
+     SI") antes de empezar. Si alguno falla, lo dice y sigue con el
+     resto — al final te da un resumen.
+
+  3) Subir la factura de UN pedido concreto
+     Te pide el número de pedido de Opisto y confirma antes de subir.
+
+  4) Ver pedidos pendientes de marcar como enviados
+     Solo mira, no cambia nada. Puede tardar un rato si hay muchos
+     pedidos (repasa uno a uno cuáles tienen ya el seguimiento
+     cargado).
+
+  5) Marcar UN pedido como enviado
+     Te pide el número de pedido, te enseña a qué email se va a avisar
+     al cliente, y confirma antes de mandar nada.
+
+  0) Salir
+
+
+IMPORTANTE
+-----------
+- Las opciones 2, 3 y 5 ESCRIBEN de verdad en Opisto (y la 5 manda un
+  email real al cliente) — siempre piden que escribas "SI" antes de
+  hacer nada, nunca actúan solas.
+- Si algo falla con un mensaje de "faltan credenciales", repite el
+  paso 2 o 3 de la instalación.
+- Si tienes dudas o algo no funciona como se espera, para y pregunta
+  antes de forzarlo — mejor perder cinco minutos que subir una factura
+  duplicada o avisar dos veces al mismo cliente.

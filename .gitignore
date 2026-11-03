@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Compilación (PyInstaller / Inno Setup)
+build/
+dist/
+Output/
+
+# Credenciales y cachés: viven en %APPDATA%\RecomotorAHK\, nunca aquí
+cred*.json
+*_session*.json
+*.token
+assets/credenciales.bin
+.env
+
+# Local
+.claude/settings.local.json
+*.log

@@ -1,0 +1,32 @@
+{
+  "success": true,
+  "data": {
+    "total_items": 1,
+    "ventas": [
+      {
+        "id": 99001,
+        "numero": "VO-9990001",
+        "es_devolucion": [],
+        "incidencia_abierta": false,
+        "presupuesto": {
+          "id": 89001,
+          "numero": "PVO-9990001",
+          "servicios_envio": [{"transportista_id": 39}]
+        },
+        "piezas": [
+          {"id": 1, "id_referencia_plataforma": "725001"},
+          {"id": 2, "id_referencia_plataforma": "725002"}
+        ],
+        "envios": [
+          {
+            "cancelado": false,
+            "numero_seguimiento": "1234567890",
+            "fecha": "2026-09-15T10:00:00",
+            "destinatario": {"telefono": "600000001"}
+          }
+        ]
+      }
+    ]
+  },
+  "message": "OK"
+}

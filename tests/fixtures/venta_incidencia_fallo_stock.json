@@ -1,0 +1,25 @@
+{
+  "success": true,
+  "data": {
+    "total_items": 1,
+    "ventas": [
+      {
+        "id": 99004,
+        "numero": "VO-9990004",
+        "es_devolucion": [],
+        "incidencia_abierta": false,
+        "presupuesto": {
+          "id": 89004,
+          "numero": "PVO-9990004",
+          "servicios_envio": []
+        },
+        "piezas": [
+          {"id": 1, "id_referencia_plataforma": "725001"},
+          {"id": 2, "id_referencia_plataforma": "725002"}
+        ],
+        "envios": []
+      }
+    ]
+  },
+  "message": "OK"
+}

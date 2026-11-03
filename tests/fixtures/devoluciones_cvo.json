@@ -1,0 +1,15 @@
+{
+  "success": true,
+  "data": {
+    "devoluciones": [
+      {
+        "id": 502,
+        "numero": "CVO-99003",
+        "piezas": [
+          {"id_referencia_plataforma": "725001"}
+        ]
+      }
+    ]
+  },
+  "message": "OK"
+}
