@@ -115,6 +115,25 @@ def test_barra_lateral_plegada_solo_iconos(qapp):
     assert "Neryus / UWP" in [win.menu.item(i).text() for i in range(win.menu.count())]
 
 
+def test_tema_se_cambia_desde_el_menu_del_perfil(qapp, monkeypatch):
+    from vo_tools.launcher import MainWindow
+    from vo_tools.ui import theme
+    guardados = []
+    monkeypatch.setattr(theme, "guardar_preferencia", guardados.append)
+
+    win = MainWindow()
+    assert set(win.acciones_tema) == set(theme.MODOS)
+    win.acciones_tema["oscuro"].trigger()
+    assert guardados == ["oscuro"]
+    assert theme.modo_efectivo() == "oscuro"
+    assert win.acciones_tema["oscuro"].isChecked()
+    assert not win.acciones_tema["claro"].isChecked()
+    # Plegada, el avatar sigue a la vista para abrir el menú.
+    win.set_plegado(True, guardar=False)
+    assert not win.perfil.datos.isVisibleTo(win) and win.avatar.isVisibleTo(win)
+    theme.aplicar_tema(qapp, "claro")
+
+
 def test_tabla_pinta_estado_con_punto_y_valor_limpio(qapp):
     from vo_tools.ui.components import DataTable
     t = DataTable(["ID", "Estado"], columna_tono=1, columna_destacada=0)

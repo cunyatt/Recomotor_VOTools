@@ -140,9 +140,9 @@ QToolTip {{ background: {p['superficie']}; color: {p['texto']}; border: 1px soli
 /* --- Barra lateral verde ------------------------------------------------ */
 QWidget#Lateral {{ background: {p['lateral']}; }}
 QWidget#Lateral QLabel {{ color: {p['lateral_texto']}; background: transparent; }}
-QLabel#Logo {{ border: 2px solid {p['lateral_texto']}; border-radius: 8px; font-size: 14pt;
-              font-weight: 700; font-style: italic; }}
-QLabel#TituloApp {{ font-size: 14pt; font-weight: 600; }}
+QLabel#TituloApp {{ font-size: 15pt; font-weight: 700; }}
+QFrame#Perfil {{ background: transparent; border-radius: 10px; }}
+QFrame#Perfil:hover {{ background: {p['lateral_hover']}; }}
 QWidget#Lateral QLabel#Avatar {{ background: {p['avatar']}; color: {p['avatar_texto']}; border-radius: 20px;
                                  font-size: 14pt; font-weight: 700; }}
 QLabel#UsuarioNombre {{ font-weight: 600; }}
@@ -159,10 +159,13 @@ QListWidget#Menu::item:disabled {{ color: {p['lateral_suave']}; padding: 12px 10
 QListWidget#Menu::item:hover {{ background: {p['lateral_hover']}; }}
 QListWidget#Menu::item:selected {{ background: {p['lateral_activo']}; color: {p['lateral_texto']}; }}
 
-QWidget#Lateral QComboBox {{ background: transparent; color: {p['lateral_texto']};
-                            border: 1px solid {p['lateral_suave']}; border-radius: 6px; padding: 4px 8px; }}
-QWidget#Lateral QComboBox QAbstractItemView {{ background: {p['superficie']}; color: {p['texto']};
-                                              selection-background-color: {p['seleccion']}; }}
+QMenu {{ background: {p['superficie']}; color: {p['texto']}; border: 1px solid {p['borde']};
+         border-radius: 8px; padding: 6px; }}
+QMenu::item {{ padding: 7px 28px 7px 28px; border-radius: 6px; }}
+QMenu::item:selected {{ background: {p['seleccion']}; color: {p['texto']}; }}
+QMenu::item:disabled {{ color: {p['texto_suave']}; }}
+QMenu::indicator {{ width: 14px; height: 14px; left: 8px; }}
+QMenu::separator {{ height: 1px; background: {p['borde']}; margin: 6px 4px; }}
 
 /* --- Cabecera de módulo -------------------------------------------------- */
 QLabel#TituloModulo {{ font-size: 22pt; font-weight: 700; }}
