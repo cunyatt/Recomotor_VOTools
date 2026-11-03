@@ -1,9 +1,14 @@
-"""Una sola paleta y una hoja de estilos para toda la app, en claro y oscuro
-al estilo Windows 11. Se cambia en caliente con ``aplicar_tema``; por
-defecto sigue el modo de Windows.
+"""Una sola paleta y una hoja de estilos para toda la app, en claro y oscuro.
+Se cambia en caliente con ``aplicar_tema``; por defecto sigue el modo de
+Windows.
+
+Colores sacados del diseño corporativo de Recomotor ("Disseny Motors amb
+colors Recomotor", 03/11/2026): barra lateral verde, botón principal verde,
+buscar/enlaces en azul, estados con punto de color y pastillas suaves. El
+diseño solo trae modo claro; el oscuro es una adaptación propia.
 
 Los widgets no escriben colores a mano: usan ``objectName``/propiedades que
-la hoja de estilos ya conoce, o ``color(token)`` para pintar celdas.
+la hoja de estilos ya conoce, o ``color(token)`` para pintar celdas e iconos.
 """
 
 from __future__ import annotations
@@ -17,41 +22,73 @@ from vo_tools import APP_NOMBRE
 MODOS = ("sistema", "claro", "oscuro")
 
 _CLARO: dict[str, str] = {
-    "fondo": "#f3f3f3",
+    "fondo": "#ffffff",
     "superficie": "#ffffff",
-    "superficie_alt": "#f9f9f9",
-    "lateral": "#ebebeb",
-    "borde": "#e0e0e0",
+    "superficie_alt": "#f4f4f4",   # cabecera de tabla, cajas de nota
+    "borde": "#e6e6e6",
+    "borde_fuerte": "#d4d4d4",
     "texto": "#1b1b1b",
-    "texto_suave": "#5d5d5d",
-    "acento": "#005fb8",
-    "acento_hover": "#1975c5",
-    "acento_texto": "#ffffff",
-    "seleccion": "#dcebfa",
-    "ok": "#0f7b0f",
-    "aviso": "#9d5d00",
-    "error": "#c42b1c",
-    "info": "#005fb8",
-    "neutro": "#5d5d5d",
+    "texto_suave": "#6b6b70",
+    "lateral": "#215733",
+    "lateral_activo": "#3c6e4c",
+    "lateral_hover": "#2d6340",
+    "lateral_texto": "#ffffff",
+    "lateral_suave": "#bcd0c2",
+    "primario": "#215733",
+    "primario_hover": "#2b6b40",
+    "primario_texto": "#ffffff",
+    "acento": "#1d6ef3",           # botón de buscar
+    "acento_hover": "#3b82f6",
+    "enlace": "#1a5fd0",
+    "destacado": "#1e7a40",        # identificador principal de la fila
+    "seleccion": "#eef6f0",
+    "avatar": "#2ce8c7",
+    "avatar_texto": "#123524",
+    "ok": "#1e7a40",
+    "ok_fondo": "#e3f3e6",
+    "aviso": "#b2530c",
+    "aviso_fondo": "#fef3c6",
+    "error": "#b42323",
+    "error_fondo": "#fee1e1",
+    "info": "#1a5fd0",
+    "info_fondo": "#e4edfd",
+    "neutro": "#525358",
+    "neutro_fondo": "#f1f1f1",
 }
 
 _OSCURO: dict[str, str] = {
-    "fondo": "#202020",
-    "superficie": "#2b2b2b",
-    "superficie_alt": "#323232",
-    "lateral": "#1c1c1c",
-    "borde": "#3d3d3d",
-    "texto": "#ffffff",
-    "texto_suave": "#c5c5c5",
-    "acento": "#60cdff",
-    "acento_hover": "#7ad6ff",
-    "acento_texto": "#000000",
-    "seleccion": "#2f4a5f",
-    "ok": "#6ccb5f",
-    "aviso": "#fce100",
-    "error": "#ff99a4",
-    "info": "#60cdff",
-    "neutro": "#c5c5c5",
+    "fondo": "#161817",
+    "superficie": "#1e211f",
+    "superficie_alt": "#262a28",
+    "borde": "#323735",
+    "borde_fuerte": "#444a47",
+    "texto": "#eceeed",
+    "texto_suave": "#9ea5a1",
+    "lateral": "#173d24",
+    "lateral_activo": "#2c5a3b",
+    "lateral_hover": "#214a2f",
+    "lateral_texto": "#ffffff",
+    "lateral_suave": "#a9bfb0",
+    "primario": "#2e7d4f",
+    "primario_hover": "#38915d",
+    "primario_texto": "#ffffff",
+    "acento": "#3b82f6",
+    "acento_hover": "#5b98f8",
+    "enlace": "#7aaeff",
+    "destacado": "#5fcf8a",
+    "seleccion": "#22332a",
+    "avatar": "#2ce8c7",
+    "avatar_texto": "#123524",
+    "ok": "#5fcf8a",
+    "ok_fondo": "#1d3627",
+    "aviso": "#f0a35a",
+    "aviso_fondo": "#3a2f17",
+    "error": "#ff8a8a",
+    "error_fondo": "#3d2121",
+    "info": "#7aaeff",
+    "info_fondo": "#1c2a40",
+    "neutro": "#b9bfbc",
+    "neutro_fondo": "#2a2e2c",
 }
 
 _activa: dict[str, str] = dict(_CLARO)
@@ -89,56 +126,101 @@ def paleta() -> dict[str, str]:
 
 
 def _hoja_estilos(p: dict[str, str]) -> str:
+    tonos = "".join(
+        f"""
+QLabel#Badge[tono="{t}"] {{ background: {p[t + '_fondo']}; color: {p[t]}; }}
+QFrame#InfoBar[tono="{t}"] {{ background: {p[t + '_fondo']}; border-left-color: {p[t]}; }}
+"""
+        for t in ("ok", "aviso", "error", "info", "neutro"))
     return f"""
-QWidget {{ color: {p['texto']}; font-family: "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt; }}
+QWidget {{ color: {p['texto']}; font-family: "Inter", "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt; }}
 QMainWindow, QWidget#Fondo {{ background: {p['fondo']}; }}
-QWidget#Lateral {{ background: {p['lateral']}; border-right: 1px solid {p['borde']}; }}
-QLabel#TituloApp {{ font-size: 13pt; font-weight: 600; padding: 4px 8px; }}
-QLabel#Version, QLabel#Subtitulo, QLabel#TextoSuave {{ color: {p['texto_suave']}; }}
-QLabel#TituloModulo {{ font-size: 18pt; font-weight: 600; }}
-QLabel#SeccionLateral {{ color: {p['texto_suave']}; font-size: 9pt; padding: 10px 10px 2px 10px; }}
+QToolTip {{ background: {p['superficie']}; color: {p['texto']}; border: 1px solid {p['borde']}; padding: 4px; }}
 
-QListWidget#Menu {{ background: transparent; border: none; outline: none; }}
-QListWidget#Menu::item {{ padding: 8px 10px; border-radius: 6px; margin: 1px 4px; }}
-QListWidget#Menu::item:hover {{ background: {p['superficie_alt']}; }}
-QListWidget#Menu::item:selected {{ background: {p['seleccion']}; color: {p['texto']}; }}
+/* --- Barra lateral verde ------------------------------------------------ */
+QWidget#Lateral {{ background: {p['lateral']}; }}
+QWidget#Lateral QLabel {{ color: {p['lateral_texto']}; background: transparent; }}
+QLabel#Logo {{ border: 2px solid {p['lateral_texto']}; border-radius: 8px; font-size: 14pt;
+              font-weight: 700; font-style: italic; }}
+QLabel#TituloApp {{ font-size: 14pt; font-weight: 600; }}
+QWidget#Lateral QLabel#Avatar {{ background: {p['avatar']}; color: {p['avatar_texto']}; border-radius: 20px;
+                                 font-size: 14pt; font-weight: 700; }}
+QLabel#UsuarioNombre {{ font-weight: 600; }}
+QWidget#Lateral QLabel#UsuarioRol, QWidget#Lateral QLabel#Version,
+QWidget#Lateral QLabel#TextoLateral {{ color: {p['lateral_suave']}; font-size: 9pt; }}
+QPushButton#Plegar {{ background: {p['superficie']}; border: 1px solid {p['borde_fuerte']};
+                     border-radius: 13px; padding: 0; min-width: 26px; max-width: 26px;
+                     min-height: 26px; max-height: 26px; }}
+QPushButton#Plegar:hover {{ background: {p['superficie_alt']}; }}
 
-QFrame#Card, QFrame#StatCard {{ background: {p['superficie']}; border: 1px solid {p['borde']}; border-radius: 8px; }}
-QFrame#Card:hover {{ border-color: {p['acento']}; }}
-QLabel#CardTitulo {{ font-size: 11pt; font-weight: 600; }}
-QLabel#StatValor {{ font-size: 20pt; font-weight: 600; }}
+QListWidget#Menu {{ background: transparent; border: none; outline: none; color: {p['lateral_texto']}; }}
+QListWidget#Menu::item {{ padding: 9px 10px; border-radius: 8px; margin: 2px 0; color: {p['lateral_texto']}; }}
+QListWidget#Menu::item:disabled {{ color: {p['lateral_suave']}; padding: 12px 10px 2px 10px; }}
+QListWidget#Menu::item:hover {{ background: {p['lateral_hover']}; }}
+QListWidget#Menu::item:selected {{ background: {p['lateral_activo']}; color: {p['lateral_texto']}; }}
 
-QPushButton {{ background: {p['superficie']}; border: 1px solid {p['borde']}; border-radius: 5px; padding: 6px 14px; }}
-QPushButton:hover {{ background: {p['superficie_alt']}; }}
-QPushButton:disabled {{ color: {p['texto_suave']}; }}
-QPushButton[variante="primario"] {{ background: {p['acento']}; color: {p['acento_texto']}; border-color: {p['acento']}; }}
-QPushButton[variante="primario"]:hover {{ background: {p['acento_hover']}; }}
+QWidget#Lateral QComboBox {{ background: transparent; color: {p['lateral_texto']};
+                            border: 1px solid {p['lateral_suave']}; border-radius: 6px; padding: 4px 8px; }}
+QWidget#Lateral QComboBox QAbstractItemView {{ background: {p['superficie']}; color: {p['texto']};
+                                              selection-background-color: {p['seleccion']}; }}
+
+/* --- Cabecera de módulo -------------------------------------------------- */
+QLabel#TituloModulo {{ font-size: 22pt; font-weight: 700; }}
+QLabel#Subtitulo, QLabel#TextoSuave {{ color: {p['texto_suave']}; }}
+QLabel#Etiqueta {{ color: {p['texto_suave']}; font-size: 9pt; font-weight: 600; }}
+QLabel#Pie {{ color: {p['texto_suave']}; }}
+QFrame#Divisor {{ background: {p['borde']}; border: none; max-height: 1px; min-height: 1px; }}
+
+/* --- Tarjetas ------------------------------------------------------------ */
+QFrame#Card, QFrame#StatCard {{ background: {p['superficie']}; border: 1px solid {p['borde']}; border-radius: 10px; }}
+QFrame#Card:hover {{ border-color: {p['primario']}; }}
+QLabel#CardTitulo {{ font-size: 11pt; font-weight: 600; color: {p['destacado']}; }}
+QLabel#StatValor {{ font-size: 22pt; font-weight: 700; }}
+
+/* --- Botones ------------------------------------------------------------- */
+QPushButton {{ background: {p['superficie']}; color: {p['primario']}; border: 1px solid {p['primario']};
+              border-radius: 6px; padding: 8px 16px; font-weight: 600; }}
+QPushButton:hover {{ background: {p['seleccion']}; }}
+QPushButton:disabled {{ color: {p['texto_suave']}; border-color: {p['borde_fuerte']}; background: {p['superficie']}; }}
+QPushButton[variante="primario"] {{ background: {p['primario']}; color: {p['primario_texto']}; border-color: {p['primario']}; }}
+QPushButton[variante="primario"]:hover {{ background: {p['primario_hover']}; border-color: {p['primario_hover']}; }}
 QPushButton[variante="primario"]:disabled {{ background: {p['borde']}; color: {p['texto_suave']}; border-color: {p['borde']}; }}
-QPushButton[variante="peligro"] {{ color: {p['error']}; }}
+QPushButton[variante="acento"] {{ background: {p['acento']}; color: #ffffff; border-color: {p['acento']}; }}
+QPushButton[variante="acento"]:hover {{ background: {p['acento_hover']}; border-color: {p['acento_hover']}; }}
+QPushButton[variante="peligro"] {{ color: {p['error']}; border-color: {p['error']}; }}
 
-QLabel#Badge {{ border-radius: 9px; padding: 1px 8px; font-size: 9pt; font-weight: 600; border: 1px solid {p['borde']}; }}
-QLabel#Badge[tono="ok"] {{ color: {p['ok']}; border-color: {p['ok']}; }}
-QLabel#Badge[tono="aviso"] {{ color: {p['aviso']}; border-color: {p['aviso']}; }}
-QLabel#Badge[tono="error"] {{ color: {p['error']}; border-color: {p['error']}; }}
-QLabel#Badge[tono="info"] {{ color: {p['info']}; border-color: {p['info']}; }}
-
-QFrame#InfoBar {{ background: {p['superficie']}; border: 1px solid {p['borde']}; border-left: 4px solid {p['info']}; border-radius: 6px; }}
-QFrame#InfoBar[tono="ok"] {{ border-left-color: {p['ok']}; }}
-QFrame#InfoBar[tono="aviso"] {{ border-left-color: {p['aviso']}; }}
-QFrame#InfoBar[tono="error"] {{ border-left-color: {p['error']}; }}
-
-QLabel#EstadoIcono {{ font-size: 28pt; color: {p['texto_suave']}; }}
+/* --- Pastillas y avisos -------------------------------------------------- */
+QLabel#Badge {{ border-radius: 10px; padding: 2px 10px; font-size: 9pt; font-weight: 600;
+               background: {p['neutro_fondo']}; color: {p['neutro']}; }}
+QFrame#InfoBar {{ border: none; border-left: 4px solid {p['info']}; border-radius: 6px; background: {p['info_fondo']}; }}
+{tonos}
+QLabel#EstadoIcono {{ font-size: 30pt; color: {p['texto_suave']}; }}
 QLabel#EstadoIcono[tono="error"] {{ color: {p['error']}; }}
 
-QTableWidget {{ background: {p['superficie']}; alternate-background-color: {p['superficie_alt']};
-               border: 1px solid {p['borde']}; border-radius: 6px; gridline-color: {p['borde']};
-               selection-background-color: {p['seleccion']}; selection-color: {p['texto']}; }}
-QHeaderView::section {{ background: {p['superficie_alt']}; border: none; border-bottom: 1px solid {p['borde']};
-                       padding: 6px; font-weight: 600; }}
-QCheckBox, QComboBox {{ padding: 2px; }}
-QComboBox {{ background: {p['superficie']}; border: 1px solid {p['borde']}; border-radius: 5px; padding: 4px 8px; }}
+/* --- Tablas -------------------------------------------------------------- */
+QTableWidget {{ background: {p['superficie']}; border: 1px solid {p['borde']}; border-radius: 10px;
+               gridline-color: transparent; selection-background-color: {p['seleccion']};
+               selection-color: {p['texto']}; outline: none; }}
+QTableWidget::item {{ border-bottom: 1px solid {p['borde']}; padding: 0 10px; }}
+QHeaderView {{ background: transparent; }}
+QHeaderView::section {{ background: {p['superficie_alt']}; color: {p['texto']}; border: none;
+                       border-bottom: 1px solid {p['borde']}; padding: 10px; font-size: 9pt; font-weight: 600; }}
+QHeaderView::section:first {{ border-top-left-radius: 10px; }}
+QHeaderView::section:last {{ border-top-right-radius: 10px; }}
+
+/* --- Formularios --------------------------------------------------------- */
+QCheckBox {{ spacing: 8px; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {p['borde_fuerte']}; border-radius: 4px;
+                       background: {p['superficie']}; }}
+QCheckBox::indicator:checked {{ background: {p['primario']}; border-color: {p['primario']}; }}
+QComboBox, QLineEdit {{ background: {p['superficie']}; border: 1px solid {p['borde_fuerte']}; border-radius: 6px;
+                       padding: 7px 10px; }}
+QComboBox:focus, QLineEdit:focus {{ border-color: {p['primario']}; }}
 QProgressBar {{ border: none; background: {p['borde']}; border-radius: 2px; max-height: 4px; }}
-QProgressBar::chunk {{ background: {p['acento']}; border-radius: 2px; }}
+QProgressBar::chunk {{ background: {p['primario']}; border-radius: 2px; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+QScrollBar::handle:vertical {{ background: {p['borde_fuerte']}; border-radius: 4px; min-height: 30px; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 """
 
 
@@ -151,8 +233,8 @@ def _qpalette(p: dict[str, str]) -> QPalette:
     pal.setColor(QPalette.ColorRole.Text, QColor(p["texto"]))
     pal.setColor(QPalette.ColorRole.Button, QColor(p["superficie"]))
     pal.setColor(QPalette.ColorRole.ButtonText, QColor(p["texto"]))
-    pal.setColor(QPalette.ColorRole.Highlight, QColor(p["acento"]))
-    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(p["acento_texto"]))
+    pal.setColor(QPalette.ColorRole.Highlight, QColor(p["primario"]))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor(p["primario_texto"]))
     pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(p["superficie"]))
     pal.setColor(QPalette.ColorRole.ToolTipText, QColor(p["texto"]))
     pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(p["texto_suave"]))

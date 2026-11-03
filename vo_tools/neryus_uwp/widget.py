@@ -7,7 +7,14 @@ y el lote UWP/Desguazon, igual que la consola con sus dos "SI".
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QHBoxLayout,
+    QLabel,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from vo_tools.errores import describir_error
 from vo_tools.neryus_uwp import service
@@ -15,6 +22,7 @@ from vo_tools.neryus_uwp.models import ClasifPro, ResultadoMarcado
 from vo_tools.ui.components import (
     Button,
     DataTable,
+    Divisor,
     EmptyState,
     ErrorState,
     InfoBar,
@@ -52,22 +60,22 @@ class NeryusUwpWidget(QWidget):
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(cabecera_modulo(
-            "Neryus / UWP", "Pedidos de PRO pendientes de embalado, comprobados contra Almacén"))
-
-        barra = QHBoxLayout()
+        lay.setSpacing(12)
         self.btn_consultar = Button("Consultar pendientes", "primario", self.consultar)
         self.btn_marcar = Button("Marcar como enviados", "secundario", self.marcar)
         self.btn_marcar.setEnabled(False)
+        lay.addWidget(cabecera_modulo(
+            "Neryus / UWP", "Pedidos de PRO pendientes de embalado, comprobados contra Almacén.",
+            acciones=(self.btn_marcar, self.btn_consultar)))
+
+        opciones = QHBoxLayout()
         self.chk_simulacion = QCheckBox("Simulación (no escribe nada en PRO)")
-        barra.addWidget(self.btn_consultar)
-        barra.addWidget(self.btn_marcar)
-        barra.addSpacing(12)
-        barra.addWidget(self.chk_simulacion)
-        barra.addStretch(1)
-        lay.addLayout(barra)
+        opciones.addWidget(self.chk_simulacion)
+        opciones.addStretch(1)
+        lay.addLayout(opciones)
 
         stats = QHBoxLayout()
+        stats.setSpacing(12)
         self.stat_neryus = StatCard("Listos Neryus")
         self.stat_uwp = StatCard("Listos UWP")
         self.stat_revisar = StatCard("Revisar a mano")
@@ -83,10 +91,18 @@ class NeryusUwpWidget(QWidget):
         self.vacio = EmptyState("Pulsa «Consultar pendientes» para ver los pedidos de PRO.")
         self.cargando = LoadingState()
         self.error = ErrorState()
-        self.tabla = DataTable(COLUMNAS, columna_tono=_COL_ESTADO)
+        self.tabla = DataTable(COLUMNAS, columna_tono=_COL_ESTADO, columna_destacada=0)
         for w in (self.vacio, self.cargando, self.error, self.tabla):
             self.pila.addWidget(w)
         lay.addWidget(self.pila, 1)
+
+        lay.addWidget(Divisor())
+        self.pie = QLabel("", objectName="Pie")
+        lay.addWidget(self.pie)
+
+    def al_cambiar_tema(self) -> None:
+        if self.clasifs:
+            self._pintar()
 
     # --- Consultar (solo lectura) -------------------------------------------
 
@@ -189,6 +205,7 @@ class NeryusUwpWidget(QWidget):
             tonos.append(tono)
         self.tabla.set_filas(filas, tonos)
         self.pila.setCurrentWidget(self.tabla)
+        self.pie.setText(f"Mostrando {len(self.clasifs)} pedido(s) pendientes de embalado")
 
         self.stat_neryus.set_valor(sum(c.mode == "neryus" for c in self.clasifs))
         self.stat_uwp.set_valor(sum(c.mode == "uwp" for c in self.clasifs))

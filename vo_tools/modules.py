@@ -62,7 +62,7 @@ MODULOS: tuple[ModuleDef, ...] = (
               "Marketplaces", "Marcar pedidos como enviados con su seguimiento.",
               en_consola="Iniciar.bat → 4) FranceCasse"),
     ModuleDef("neryus_uwp", "Neryus / UWP", "Pendientes de embalado", "Plataformas",
-              "envio", "Marketplaces",
+              "paquete", "Marketplaces",
               "Clasifica los pendientes de PRO contra Almacén y los marca como enviados.",
               crear=_crear_neryus_uwp),
     ModuleDef("ovoko", "Ovoko", "Reembolsos", "Plataformas", "reembolso",

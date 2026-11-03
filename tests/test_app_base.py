@@ -95,3 +95,29 @@ def test_error_de_credenciales_dice_que_bat_ejecutar():
     texto = errores.describir_error(pro.SinCredencialesProError("faltan"))
     assert "set_Credenciales_Pro.bat" in texto
     assert "inesperado" in errores.describir_error(RuntimeError("x"))
+
+
+def test_cada_modulo_tiene_icono_existente(qapp):
+    from vo_tools.ui import iconos
+    for m in modules.MODULOS:
+        assert m.icon_name in iconos.nombres(), m.key
+        assert not iconos.icono(m.icon_name, "lateral_texto").isNull()
+
+
+def test_barra_lateral_plegada_solo_iconos(qapp):
+    from vo_tools.launcher import MainWindow
+    win = MainWindow()
+    win.set_plegado(True, guardar=False)
+    assert win.lateral.width() < 100
+    textos = [win.menu.item(i).text() for i in range(win.menu.count())]
+    assert all(t == "" for t in textos)
+    win.set_plegado(False, guardar=False)
+    assert "Neryus / UWP" in [win.menu.item(i).text() for i in range(win.menu.count())]
+
+
+def test_tabla_pinta_estado_con_punto_y_valor_limpio(qapp):
+    from vo_tools.ui.components import DataTable
+    t = DataTable(["ID", "Estado"], columna_tono=1, columna_destacada=0)
+    t.set_filas([["1042", "En curso"]], ["ok"])
+    assert t.item(0, 1).text() == "●  En curso"
+    assert t.valor(0, 1) == "En curso"
