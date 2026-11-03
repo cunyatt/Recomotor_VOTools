@@ -1,8 +1,13 @@
-"""Punto de arranque: ``python -m vo_tools``.
+"""Punto de arranque: ``python -m vo_tools`` (o VOTools.exe).
 
 1. Ajusta Windows (id de la app para la barra de tareas) y la salida de texto.
 2. Crea la aplicación Qt con el tema guardado.
-3. Abre la ventana principal con el primer módulo.
+3. Restaura las credenciales compartidas que falten (paquete del instalador).
+4. Si el PC no tiene usuario del CRM, pide el login una sola vez.
+5. Abre la ventana principal con el primer módulo.
+
+``--comprobar`` abre la ventana y sale enseguida (sin login ni red): sirve
+para verificar que un .exe recién compilado arranca.
 """
 
 from __future__ import annotations
@@ -13,18 +18,30 @@ import sys
 from vo_tools import APP_NOMBRE, __version__
 
 
+def _ruta_registro():
+    from src.lib.credencials import appdata_dir
+    return appdata_dir() / "votools_errores.log"
+
+
 def _preparar_salida() -> None:
-    # En el .exe sin consola sys.stdout es None y cualquier print del núcleo
-    # (p.ej. los [--dry-run]) petaría: se manda a nul.
-    for nombre in ("stdout", "stderr"):
-        flujo = getattr(sys, nombre)
-        if flujo is None:
-            setattr(sys, nombre, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
-        else:
-            try:
-                flujo.reconfigure(encoding="utf-8")
-            except (AttributeError, ValueError):
-                pass
+    """En el .exe sin consola sys.stdout/stderr son None y cualquier print del
+    núcleo (p.ej. los [--dry-run]) petaría. stdout va a nul; stderr y las
+    trazas de fallos graves (faulthandler) van a votools_errores.log, para
+    poder diagnosticar un cierre inesperado en el PC de un compañero."""
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    if sys.stderr is None:
+        try:
+            sys.stderr = open(_ruta_registro(), "a", encoding="utf-8", buffering=1)  # noqa: SIM115
+            import faulthandler
+            faulthandler.enable(file=sys.stderr)
+        except OSError:
+            sys.stderr = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115
+    for flujo in (sys.stdout, sys.stderr):
+        try:
+            flujo.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
 
 
 def _ajustar_windows() -> None:
@@ -38,21 +55,70 @@ def _ajustar_windows() -> None:
         pass
 
 
+def _restaurar_credenciales() -> None:
+    from vo_tools import credenciales_bundle
+    try:
+        credenciales_bundle.restaurar()
+    except Exception as e:  # noqa: BLE001 — sin paquete válido la app abre igual
+        print(f"Aviso: no se han podido restaurar las credenciales compartidas: {e}",
+              file=sys.stderr)
+
+
+def _ruta_icono():
+    from pathlib import Path
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
+    return base / "assets" / "votools.ico"
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv if argv is None else argv)
+    comprobar = "--comprobar" in argv
     _preparar_salida()
     _ajustar_windows()
 
+    from PySide6.QtCore import QTimer
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
     from vo_tools.launcher import MainWindow
     from vo_tools.ui import theme
 
-    app = QApplication(argv if argv is not None else sys.argv)
+    app = QApplication(argv)
     app.setApplicationName(APP_NOMBRE)
     app.setApplicationVersion(__version__)
     app.setOrganizationName("RecomotorAHK")
+    if _ruta_icono().is_file():
+        app.setWindowIcon(QIcon(str(_ruta_icono())))
     theme.aplicar_tema(app, theme.cargar_preferencia())
+
+    if not comprobar:
+        _restaurar_credenciales()
+        from vo_tools.login_crm import DialogoLogin, necesita_login
+        if necesita_login() and DialogoLogin().exec() != DialogoLogin.DialogCode.Accepted:
+            return 0
 
     ventana = MainWindow()
     ventana.show()
-    return app.exec()
+    if comprobar:
+        # Abrir cada módulo detecta en el .exe cualquier import que falte.
+        from vo_tools.modules import modulos_visibles
+        for m in modulos_visibles():
+            ventana.abrir(m.key)
+        QTimer.singleShot(800, app.quit)
+    codigo = app.exec()
+    _cerrar_limpio(app, ventana)
+    return codigo
+
+
+def _cerrar_limpio(app, ventana) -> None:
+    """Destruye la ventana mientras QApplication sigue viva. Sin esto Python
+    libera los objetos de Qt en cualquier orden al salir y Windows corta a veces
+    con «access violation» (visto 03/11/2026: 4 de 8 cierres, también fuera
+    del .exe)."""
+    from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool
+
+    QThreadPool.globalInstance().waitForDone(3000)
+    ventana.close()
+    ventana.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()

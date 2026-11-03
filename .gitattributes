@@ -1,0 +1,5 @@
+# cmd.exe necesita CRLF en los .bat (con LF los goto/etiquetas pueden fallar).
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+*.iss text eol=crlf
+*.ico binary
