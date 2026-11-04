@@ -203,11 +203,24 @@ class MainWindow(QMainWindow):
             grupo.addAction(accion)
             self.acciones_tema[modo] = accion
         menu.addSeparator()
+        menu.addAction("Contraseñas…").triggered.connect(self.abrir_credenciales)
         menu.addAction("Buscar actualizaciones").triggered.connect(
             lambda: self.buscar_actualizaciones(manual=True))
         version = menu.addAction(f"{APP_NOMBRE} {__version__}")
         version.setEnabled(False)
         return menu
+
+    # --- Contraseñas ---------------------------------------------------------
+
+    def abrir_credenciales(self) -> None:
+        from vo_tools.credenciales_dialogo import DialogoCredenciales
+        dialogo = DialogoCredenciales(self)
+        dialogo.crm_cambiado.connect(self._al_cambiar_usuario_crm)
+        dialogo.exec()
+
+    def _al_cambiar_usuario_crm(self, usuario: str) -> None:
+        self.perfil.nombre.setText(usuario or "Sin usuario de VO")
+        self.perfil.avatar.setText((usuario.strip()[:1] or "?").upper())
 
     # --- Actualizaciones ----------------------------------------------------
 
