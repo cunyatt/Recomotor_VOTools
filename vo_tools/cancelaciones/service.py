@@ -198,8 +198,15 @@ _MODOS_CON_VENTA = (MODO_CANCELAR, MODO_PENDIENTE_DESCARGA, MODO_EN_CANCELACION,
 def es_procesable(c: ClasifCancelacion) -> bool:
     if c.mode in _MODOS_CON_VENTA:
         return c.venta_raw is not None
-    # Recogido: solo B-Parts tiene a quién contestar; Ovoko/RF se miran a mano.
-    return c.mode == MODO_YA_RECOGIDO and c.correo.plataforma == cx.BPARTS
+    # Recogido: a B-Parts se le contesta; a Ovoko/RF se les escribe a su contacto.
+    return c.mode == MODO_YA_RECOGIDO and (c.correo.plataforma == cx.BPARTS
+                                           or c.correo.plataforma in cx.CONTACTO)
+
+
+def ya_informado(sg: gmail.SesionGmail, cli: httpx.Client, c: cx.CorreoCancelacion) -> bool:
+    """¿Ya se envió el correo «Información sobre el pedido N»?"""
+    asunto = cx.asunto_informacion(c.pedido)
+    return sg.hay_mensajes(cli, f'in:sent subject:"{asunto}"')
 
 
 def pasos(c: ClasifCancelacion) -> list[str]:
@@ -214,6 +221,8 @@ def pasos(c: ClasifCancelacion) -> list[str]:
     if c.correo.plataforma == cx.BPARTS:
         salida.append("ya contestado antes: no se repite" if c.ya_contestado
                       else "contestar a B-Parts")
+    elif c.mode == MODO_YA_RECOGIDO and c.correo.plataforma in cx.CONTACTO:
+        salida.append(f"informar a {cx.CONTACTO[c.correo.plataforma]} de que ya se recogió")
     salida.append("marcar el correo como leído")
     return salida
 
@@ -250,6 +259,15 @@ def _procesar_uno(sesion, sg, cli, c: ClasifCancelacion, firma: str,
             texto = cx.TEXTO_YA_RECOGIDO if c.mode == MODO_YA_RECOGIDO else cx.TEXTO_CANCELADO
             sg.enviar(cli, cx.respuesta(c.correo, texto, firma), c.correo.thread_id)
             hecho.append("contestado")
+    elif c.mode == MODO_YA_RECOGIDO and c.correo.plataforma in cx.CONTACTO:
+        destino = cx.CONTACTO[c.correo.plataforma]
+        if ya_informado(sg, cli, c.correo):
+            hecho.append("ya estaba informado (no se repite)")
+        else:
+            sg.enviar(cli, cx.mensaje_nuevo(destino, cx.asunto_informacion(c.correo.pedido),
+                                            cx.texto_informacion_recogido(c.correo.pedido),
+                                            firma))
+            hecho.append(f"informado {destino}")
     sg.marcar_leido(cli, c.correo.gmail_id)
     hecho.append("correo leído")
 
@@ -267,7 +285,9 @@ def procesar_cancelaciones(elegidos, *, confirmado: bool, dry_run: bool,
     telegram = (tg.cargar_credenciales() if any(c.mode == MODO_CANCELAR for c in elegidos)
                 else None)
     with httpx.Client(timeout=60.0) as cli:
-        firma = sg.firma(cli) if any(c.correo.plataforma == cx.BPARTS for c in elegidos) else ""
+        envia = any(c.correo.plataforma == cx.BPARTS or c.mode == MODO_YA_RECOGIDO
+                    for c in elegidos)
+        firma = sg.firma(cli) if envia else ""
         for i, c in enumerate(elegidos, 1):
             _avisar(progreso, f"{c.correo.nombre_plataforma} {c.correo.pedido} "
                               f"({i}/{len(elegidos)})…")

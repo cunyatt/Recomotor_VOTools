@@ -94,9 +94,19 @@ class _GmailFalso:
     def remitentes_hilo(self, cli, thread_id):
         return self.hilo
 
+    def hay_mensajes(self, cli, consulta):
+        self.hechos.append(("buscar", consulta))
+        return self.ya_enviado
+
+    ya_enviado = False
+
     def enviar(self, cli, mensaje, thread_id=""):
         texto = mensaje.get_body(("plain",)).get_content()
-        self.hechos.append(("responder", texto.splitlines()[2]))
+        if thread_id:
+            self.hechos.append(("responder", texto.splitlines()[2]))
+        else:
+            self.hechos.append(("nuevo", mensaje["To"], mensaje["Subject"],
+                                texto.splitlines()[2]))
 
     def marcar_leido(self, cli, mid):
         self.hechos.append(("leido", mid))
@@ -209,3 +219,24 @@ def test_b_parts_ya_contestado_no_se_vuelve_a_contestar(hechos, monkeypatch):
 def test_pasos_avisan_si_ya_se_contesto():
     c = _clasif(service.MODO_YA_CANCELADO, ya_contestado=True)
     assert "ya contestado antes: no se repite" in service.pasos(c)
+
+
+@pytest.mark.parametrize("plataforma, destino", [(cx.OVOKO, "help@rrr.lt"),
+                                                 (cx.RF, "transporte@recambiofacil.com")])
+def test_recogido_ovoko_rf_informa_a_su_contacto(hechos, plataforma, destino):
+    r = _procesar(_clasif(service.MODO_YA_RECOGIDO, plataforma=plataforma))
+    assert r[0].estado == "OK"
+    assert hechos[0] == ("buscar", 'in:sent subject:"Información sobre el pedido 5054436"')
+    assert hechos[1] == ("nuevo", destino, "Información sobre el pedido 5054436",
+                         "No es posible cancelar el pedido 5054436 porque la agencia de "
+                         "transporte ya lo ha recogido de nuestras instalaciones.")
+    assert hechos[2] == ("leido", "g1")
+
+
+def test_recogido_ya_informado_no_se_repite(hechos, monkeypatch):
+    sg = _GmailFalso(hechos)
+    sg.ya_enviado = True
+    monkeypatch.setattr(service.gmail, "SesionGmail", lambda: sg)
+    r = _procesar(_clasif(service.MODO_YA_RECOGIDO, plataforma=cx.RF))
+    assert "ya estaba informado" in r[0].detalle.lower()
+    assert [h[0] for h in hechos] == ["buscar", "leido"]

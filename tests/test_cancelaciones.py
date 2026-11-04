@@ -234,7 +234,7 @@ def test_procesable_segun_modo_y_plataforma():
     recogido_bp = service.ClasifCancelacion(_correo(), mode=service.MODO_YA_RECOGIDO)
     recogido_rf = service.ClasifCancelacion(_correo(plataforma=cx.RF),
                                             mode=service.MODO_YA_RECOGIDO)
-    assert service.es_procesable(recogido_bp) and not service.es_procesable(recogido_rf)
+    assert service.es_procesable(recogido_bp) and service.es_procesable(recogido_rf)
     assert not service.es_procesable(service.ClasifCancelacion(_correo(),
                                                                mode=service.MODO_REVISAR))
 
@@ -253,7 +253,11 @@ def test_pantalla_pinta_las_cancelaciones(pantalla_lote, monkeypatch):
     assert "contestar a B-Parts" in w.tabla.item(0, detalle).text()
     w._al_clasificar([service.ClasifCancelacion(_correo(plataforma=cx.RF),
                                                 mode=service.MODO_YA_RECOGIDO)])
-    assert not w.btn_marcar.isEnabled() and "a mano" in w.tabla.item(0, detalle).text()
+    assert w.btn_marcar.isEnabled()
+    assert "transporte@recambiofacil.com" in w.tabla.item(0, detalle).text()
+    w._al_clasificar([service.ClasifCancelacion(_correo(), mode=service.MODO_REVISAR,
+                                                aviso="No está en Almacén.")])
+    assert not w.btn_marcar.isEnabled()
 
 
 # --- Consultas de recogida de B-Parts -------------------------------------------
