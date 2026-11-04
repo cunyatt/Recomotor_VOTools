@@ -20,6 +20,7 @@ _TRAZOS: dict[str, str] = {
              '<circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
     "paquete": '<path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M3 7l9 5 9-5M12 12v10"/>',
     "reembolso": '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/>',
+    "mensaje": '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
     "izquierda": '<path d="M15 6l-6 6 6 6"/>',
     "derecha": '<path d="M9 6l6 6-6 6"/>',
     "buscar": '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',

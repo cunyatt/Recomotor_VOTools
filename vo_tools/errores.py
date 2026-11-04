@@ -12,6 +12,7 @@ import src.marketplaces.opisto.client as oc
 import src.marketplaces.ovoko.client as ovoko
 import src.marketplaces.pro.client as pro
 import src.marketplaces.ricambipro.client as rp
+import src.mensajeria.telegram as tg
 
 _SIN_CREDENCIALES: tuple[tuple[type[BaseException], str], ...] = (
     (vc.SinCredencialesVOError, "set_Credenciales_VO.bat"),
@@ -33,6 +34,10 @@ def bat_credenciales(exc: BaseException) -> str | None:
 
 
 def describir_error(exc: BaseException) -> str:
+    if isinstance(exc, tg.SinCredencialesTelegramError):
+        return f"{exc}\n\nPonlos en tu avatar → «Contraseñas…» → Telegram (almacén)."
+    if isinstance(exc, tg.TelegramError):
+        return str(exc)
     bat = bat_credenciales(exc)
     if bat:
         return f"{exc}\n\nEjecuta {bat} para configurarlas."

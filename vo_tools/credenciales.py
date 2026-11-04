@@ -64,6 +64,11 @@ CUENTAS: tuple[Cuenta, ...] = (
            ayuda="El código que va en la dirección de PRO después de /id/."),
     Cuenta("ovoko", "Ovoko", "cred_ovoko.json",
            (_USUARIO, _CONTRASENA, Campo("user_token", "User token", secreto=True))),
+    Cuenta("telegram", "Telegram (almacén)", "cred_telegram.json",
+           (Campo("bot_token", "Token del bot", secreto=True),
+            Campo("chat_id", "ID del grupo del almacén")),
+           ayuda="El token lo da @BotFather. El ID del grupo es un número negativo "
+                 "(p. ej. -100…)."),
 )
 
 
