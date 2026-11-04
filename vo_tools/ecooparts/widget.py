@@ -53,6 +53,9 @@ class EcoopartsEnviosWidget(PantallaLote):
     def es_procesable(self, c: ClasifEnvioEc) -> bool:
         return service.envio_procesable(c)
 
+    def codigo_vo(self, c: ClasifEnvioEc) -> str:
+        return c.codigo_pedido
+
     def fila(self, c: ClasifEnvioEc) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_ENVIO.get(c.mode, (c.mode, "neutro"))
         return ([c.codigo_pedido, "", c.transportista, c.tracking,
@@ -126,6 +129,9 @@ class EcoopartsFacturasWidget(PantallaLote):
 
     def es_procesable(self, c: ClasifFacturaEc) -> bool:
         return service.factura_procesable(c)
+
+    def codigo_vo(self, c: ClasifFacturaEc) -> str:
+        return c.codigo
 
     def fila(self, c: ClasifFacturaEc) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_FACTURA.get(c.mode, (c.mode, "neutro"))

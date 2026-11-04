@@ -43,6 +43,9 @@ class RicambiProWidget(PantallaLote):
     def es_procesable(self, c: ClasifRP) -> bool:
         return service.es_procesable(c)
 
+    def codigo_vo(self, c: ClasifRP) -> str:
+        return str(c.numero)
+
     def fila(self, c: ClasifRP) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_CLASIF.get(c.mode, (c.mode, "neutro"))
         transportista = (_COURIER_NOMBRE.get(c.courier_id, f"courierId {c.courier_id}")

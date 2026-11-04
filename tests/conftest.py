@@ -26,6 +26,17 @@ def _pendientes_limpios():
     pendientes.reiniciar()
 
 
+@pytest.fixture(autouse=True)
+def _sin_presupuestos_vo(monkeypatch):
+    """Las tablas buscan el presupuesto de VO en segundo plano: en las pruebas
+    nunca sale a la red (las que lo prueban sustituyen ``buscar`` a su vez)."""
+    from vo_tools import presupuestos_vo
+    presupuestos_vo.olvidar()
+    monkeypatch.setattr(presupuestos_vo, "buscar", lambda codigos, **kw: {})
+    yield
+    presupuestos_vo.olvidar()
+
+
 @pytest.fixture
 def esperar_hilos(qapp):
     """Espera a que acaben las tareas de run_in_thread y procesa sus señales."""

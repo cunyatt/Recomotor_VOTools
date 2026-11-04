@@ -4,7 +4,7 @@
 ; La versión tiene que coincidir con vo_tools/__init__.py (__version__).
 
 #define AppName "VOTools"
-#define AppVersion "1.1.1"
+#define AppVersion "1.1.2"
 
 [Setup]
 AppId={{73B7C415-589D-4914-AB7C-5505BF554FB5}

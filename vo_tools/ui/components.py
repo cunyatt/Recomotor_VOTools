@@ -217,8 +217,13 @@ class DataTable(QTableWidget):
         cab.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         self._columna_tono = columna_tono
 
+    # Clave de la fila guardada en su primera celda: al ordenar por una
+    # cabecera las filas cambian de sitio y el índice ya no sirve.
+    ROL_CLAVE = Qt.ItemDataRole.UserRole + 1
+
     def set_filas(self, filas: Sequence[Sequence[str]],
-                  tonos: Sequence[str | None] | None = None) -> None:
+                  tonos: Sequence[str | None] | None = None,
+                  claves: Sequence[str] | None = None) -> None:
         self.setSortingEnabled(False)
         self.setRowCount(len(filas))
         for r, fila in enumerate(filas):
@@ -233,8 +238,14 @@ class DataTable(QTableWidget):
                     fuente = item.font()
                     fuente.setWeight(QFont.Weight.DemiBold)
                     item.setFont(fuente)
+                if c == 0 and claves is not None:
+                    item.setData(self.ROL_CLAVE, claves[r])
                 self.setItem(r, c, item)
         self.setSortingEnabled(True)
+
+    def clave_de_fila(self, fila: int) -> str | None:
+        item = self.item(fila, 0)
+        return item.data(self.ROL_CLAVE) if item else None
 
     def valor(self, fila: int, columna: int) -> str:
         """Texto de la celda sin el punto de estado."""

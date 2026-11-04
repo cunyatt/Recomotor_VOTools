@@ -38,6 +38,9 @@ class OpistoFacturasWidget(PantallaLote):
     def es_procesable(self, p: oc.PedidoLigero) -> bool:
         return service.factura_procesable(p)
 
+    def codigo_vo(self, p: oc.PedidoLigero) -> str:
+        return p.id
+
     def fila(self, p: oc.PedidoLigero) -> tuple[list[str], str, str]:
         return ([p.id, p.cliente, "", formato.fecha(p.fecha), formato.importe(p.total), ""],
                 "Pendiente de subir", "ok")
@@ -91,6 +94,9 @@ class OpistoEnviosWidget(PantallaLote):
 
     def es_procesable(self, c: ClasifEnvioOpisto) -> bool:
         return service.envio_procesable(c)
+
+    def codigo_vo(self, c: ClasifEnvioOpisto) -> str:
+        return c.pedido.id
 
     def fila(self, c: ClasifEnvioOpisto) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_ENVIO.get(c.modo, (c.modo, "neutro"))

@@ -40,6 +40,9 @@ class FranceCasseWidget(PantallaLote):
     def es_procesable(self, c: ClasifFC) -> bool:
         return service.es_procesable(c)
 
+    def codigo_vo(self, c: ClasifFC) -> str:
+        return str(c.id_order)
+
     def fila(self, c: ClasifFC) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_CLASIF.get(c.mode, (c.mode, "neutro"))
         return ([str(c.id_order), c.referencia, "", c.carrier_name, c.tracking,
