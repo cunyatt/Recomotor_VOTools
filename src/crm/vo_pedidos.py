@@ -278,6 +278,55 @@ def crear_venta(sesion: vc.SesionVO, cli: httpx.Client, presupuesto_id: int,
         "plataforma_id": plataforma_id, "codigo_pedido": str(codigo_pedido)})
 
 
+# --- Anular una venta: devolución TOTAL (captura real 04/11/2026, VO-2631145) ---
+#   POST /devoluciones {concepto, total, total_envio, total_casco,
+#     total_envio_devolucion, venta_id, tipo_devolucion_id: 2 (total; 1 parcial),
+#     piezas: [{pieza_id, envio: true, cancelar_envio: true, importe, importe_envio,
+#               unidades, casco: false, importe_casco, envio_devolucion: false,
+#               importe_envio_devolucion: "0"}]}
+#   -> data {id, total: -28.59, venta_id, tipo_devolucion_id: 2, …}
+# Solo capturado con una venta sin envío ni casco: con envío o casco no se
+# rellena nada (anular_venta lo rechaza).
+
+TIPO_DEVOLUCION_TOTAL = 2
+
+
+def _importe(valor: Any) -> float:
+    try:
+        return round(float(valor or 0), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def cuerpo_devolucion_total(venta: dict) -> dict:
+    if _importe(venta.get("total_envio")) or _importe(venta.get("total_casco")):
+        raise VOPedidoError(f"VO {venta.get('numero')}: tiene envío o casco; anúlala a mano.")
+    piezas = []
+    for p in venta.get("piezas") or []:
+        if _importe(p.get("casco")):
+            raise VOPedidoError(f"VO {venta.get('numero')}: una pieza tiene casco; "
+                                "anúlala a mano.")
+        unidades = int((p.get("venta_relationship") or {}).get("unidades") or 1)
+        piezas.append({"pieza_id": p["id"], "envio": True, "cancelar_envio": True,
+                       "importe": round(_importe(p.get("precio_venta")) * unidades, 2),
+                       "importe_envio": 0, "unidades": unidades, "casco": False,
+                       "importe_casco": 0, "envio_devolucion": False,
+                       "importe_envio_devolucion": "0"})
+    if not piezas:
+        raise VOPedidoError(f"VO {venta.get('numero')}: la venta no tiene piezas.")
+    return {"concepto": "", "total": _importe(venta.get("total")), "total_envio": 0,
+            "total_casco": 0, "total_envio_devolucion": 0, "venta_id": venta["id"],
+            "tipo_devolucion_id": TIPO_DEVOLUCION_TOTAL, "piezas": piezas}
+
+
+def anular_venta(sesion: vc.SesionVO, cli: httpx.Client, venta: dict) -> dict:
+    """Devolución total de la venta (lo que hace «anular» en la web)."""
+    datos = _peticion(sesion, cli, "POST", "/devoluciones", json=cuerpo_devolucion_total(venta))
+    if not isinstance(datos, dict) or not datos.get("id"):
+        raise VOPedidoError(f"VO {venta.get('numero')}: la devolución no ha devuelto id.")
+    return datos
+
+
 def venta_del_pedido(sesion: vc.SesionVO, cli: httpx.Client, codigo_pedido: str) -> dict | None:
     """La venda amb aquest codi de pedido exacte (o None)."""
     ventas = vc.lista_desde_respuesta(vc.buscar_ventas_por_pedido(sesion, cli, codigo_pedido))

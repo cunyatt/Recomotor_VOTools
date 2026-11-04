@@ -76,14 +76,7 @@ def modo_por_estado(estado_id: int) -> str:
 def _piezas(sesion, cli, c: cx.CorreoCancelacion) -> list[erp.PiezaErp]:
     """Piezas de la venta de VO, con su ubicación del ERP (para el almacén)."""
     ventas = cancel._ventas(sesion, cli, c)
-    if len(ventas) != 1:
-        return []
-    salida = []
-    for p in ventas[0].get("piezas") or []:
-        idp = str(p.get("id_referencia_plataforma") or "")
-        pieza = erp.buscar_por_id(sesion, cli, idp) if idp else None
-        salida.append(pieza or erp.PiezaErp(0, idp, 0, "", str(p.get("nombre") or "")))
-    return salida
+    return cancel.piezas_erp(sesion, cli, ventas[0]) if len(ventas) == 1 else []
 
 
 def _clasificar_uno(sesion, cli, c: cx.CorreoCancelacion) -> ClasifRecogida:

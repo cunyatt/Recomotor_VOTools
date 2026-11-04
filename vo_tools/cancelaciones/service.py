@@ -1,19 +1,23 @@
 """Pedidos cancelados por correo (Ovoko, B-Parts y RecambioFácil). Sin interfaz.
 
-Fase 1 (04/11/2026), solo LECTURA: Gmail (correos sin leer de cada
-etiqueta) + VO (venta y pieza del pedido) + Almacén (estado del pedido).
-Decide qué habrá que hacer con cada uno, según el usuario:
+``clasificar_cancelaciones`` solo LEE: Gmail (correos sin leer de cada
+etiqueta), VO (venta y piezas), Almacén (estado) y ERP (ubicación).
 
-- Almacén «Pendiente de descarga» → cancelar el pedido y, cuando quede
-  «pendiente cancelación», eliminarlo.
-- Almacén «Recogido» → no se puede anular: a B-Parts se le contesta que ya
-  ha salido de nuestras instalaciones.
-- Resto → confirmar la cancelación en Almacén y avisar al almacén por
-  Telegram para que aparten la pieza.
-- Después: contestar a B-Parts, marcar el correo como leído y anular la
-  venta en VO.
+``procesar_cancelaciones`` ESCRIBE (exige ``confirmado=True``), según el
+estado del pedido en Almacén (reglas del usuario 04/11/2026):
 
-Las escrituras (Almacén, VO) aún no están: faltan las capturas reales.
+- «Pendiente de descarga» → Almacén «Cancelar pedido» (estado 7) y
+  «Eliminar pedido» (estado 6); la pieza aún no se ha tocado.
+- Descargado / Asignado / Completado → Almacén «Cancelar pedido» (estado 7)
+  y mensaje al grupo de Telegram del almacén para que aparten la pieza.
+- Ya «Pendiente de cancelación» o «Cancelado» en Almacén → solo lo demás.
+- «Recogido» → no se puede anular: a B-Parts se le contesta que ya ha salido
+  (Ovoko y RF: revisar a mano).
+- Después, en todos: anular la venta en VO (devolución total), contestar a
+  B-Parts en el hilo y marcar el correo como leído.
+
+Capturas reales (04/11/2026, RF 5054436 / VO-2631145 / Almacén 72424) en
+``src/marketplaces/almacen/client.py`` y ``src/crm/vo_pedidos.py``.
 """
 
 from __future__ import annotations
@@ -23,17 +27,29 @@ from dataclasses import dataclass, field
 import httpx
 
 import src.crm.vo_client as vc
+import src.crm.vo_pedidos as vp
 import src.marketplaces.almacen.client as al
+import src.marketplaces.erp.client as erp
+import src.mensajeria.telegram as tg
 from src.correo import cancelaciones as cx
 from src.correo import gmail
-from vo_tools.lote import Progreso
+from vo_tools.consultas_almacen.service import texto_mensaje
+from vo_tools.lote import (
+    ESTADO_ERROR,
+    ESTADO_OK,
+    ESTADO_SIMULADO,
+    Progreso,
+    Resultado,
+    exigir_confirmacion,
+)
 from vo_tools.lote import avisar as _avisar
 
 # Acción prevista
-MODO_CANCELAR = "cancelar"                     # confirmar en Almacén + Telegram
+MODO_CANCELAR = "cancelar"                     # cancelar en Almacén + Telegram
 MODO_PENDIENTE_DESCARGA = "pendiente_descarga"  # cancelar + eliminar en Almacén
-MODO_YA_RECOGIDO = "recogido"                  # no se puede: contestar
+MODO_EN_CANCELACION = "en_cancelacion"         # Almacén ya «pendiente de cancelación»
 MODO_YA_CANCELADO = "ya_cancelado"
+MODO_YA_RECOGIDO = "recogido"                  # no se puede: contestar
 MODO_REVISAR = "revisar"
 MODO_FALLO = "fallo"
 
@@ -44,6 +60,7 @@ _ESTADO_ALMACEN_MODO = {
     al.ESTADO_PENDIENTE_DESCARGA: MODO_PENDIENTE_DESCARGA,
     ESTADO_RECOGIDO: MODO_YA_RECOGIDO,
     al.ESTADO_CANCELADO: MODO_YA_CANCELADO,
+    al.ESTADO_PENDIENTE_CANCELACION: MODO_EN_CANCELACION,
 }
 
 
@@ -52,8 +69,10 @@ class ClasifCancelacion:
     correo: cx.CorreoCancelacion
     mode: str = MODO_REVISAR
     venta: str = ""                 # VO-…
-    venta_cancelada: bool = False
+    venta_cancelada: bool = False   # ya tiene devolución en VO
+    venta_raw: dict | None = None
     piezas: list[tuple[str, str]] = field(default_factory=list)  # (id plataforma, nombre)
+    piezas_erp: list[erp.PiezaErp] = field(default_factory=list)  # con ubicación (Telegram)
     almacen_id: int = 0
     almacen_estado: str = ""
     aviso: str = ""
@@ -71,6 +90,16 @@ def _ventas(sesion, cli, c: cx.CorreoCancelacion) -> list[dict]:
     return [v for v in ventas if v.get("plataforma_id") == plataforma] or ventas
 
 
+def piezas_erp(sesion, cli, venta: dict) -> list[erp.PiezaErp]:
+    """Piezas de la venta de VO con su ubicación del ERP (para el almacén)."""
+    salida = []
+    for p in venta.get("piezas") or []:
+        idp = str(p.get("id_referencia_plataforma") or "")
+        pieza = erp.buscar_por_id(sesion, cli, idp) if idp else None
+        salida.append(pieza or erp.PiezaErp(0, idp, 0, "", str(p.get("nombre") or "")))
+    return salida
+
+
 def _clasificar_uno(sesion, cli, c: cx.CorreoCancelacion) -> ClasifCancelacion:
     r = ClasifCancelacion(c)
     if not c.pedido:
@@ -83,10 +112,15 @@ def _clasificar_uno(sesion, cli, c: cx.CorreoCancelacion) -> ClasifCancelacion:
         r.aviso = f"Hay {len(ventas)} ventas en VO con este pedido: revisar a mano."
     else:
         v = ventas[0]
-        r.venta = str(v.get("numero") or "")
+        r.venta, r.venta_raw = str(v.get("numero") or ""), v
         r.venta_cancelada = vc.es_venta_cancelada(v)
         r.piezas = [(str(p.get("id_referencia_plataforma") or ""), str(p.get("nombre") or ""))
                     for p in v.get("piezas") or []]
+        if not r.venta_cancelada:
+            try:
+                vp.cuerpo_devolucion_total(v)
+            except vp.VOPedidoError as e:
+                r.aviso = str(e)
     estados = al.buscar_estados_almacen(sesion, cli, c.pedido)
     if not estados:
         r.aviso = r.aviso or "No está en Almacén."
@@ -97,6 +131,8 @@ def _clasificar_uno(sesion, cli, c: cx.CorreoCancelacion) -> ClasifCancelacion:
     r.almacen_id, r.almacen_estado = e.almacen_id, e.estado_nombre
     if not r.aviso:
         r.mode = _ESTADO_ALMACEN_MODO.get(e.estado_id, MODO_CANCELAR)
+    if r.mode == MODO_CANCELAR and r.venta_raw:
+        r.piezas_erp = piezas_erp(sesion, cli, r.venta_raw)
     return r
 
 
@@ -139,9 +175,88 @@ def clasificar_cancelaciones(progreso: Progreso = None) -> list[ClasifCancelacio
     return salida
 
 
+# --- Proceso ------------------------------------------------------------------
+
+_MODOS_CON_VENTA = (MODO_CANCELAR, MODO_PENDIENTE_DESCARGA, MODO_EN_CANCELACION,
+                    MODO_YA_CANCELADO)
+
+
 def es_procesable(c: ClasifCancelacion) -> bool:
-    return False  # fase 1: aún no se escribe en ningún sitio
+    if c.mode in _MODOS_CON_VENTA:
+        return c.venta_raw is not None
+    # Recogido: solo B-Parts tiene a quién contestar; Ovoko/RF se miran a mano.
+    return c.mode == MODO_YA_RECOGIDO and c.correo.plataforma == cx.BPARTS
 
 
-def procesar_cancelaciones(elegidos, *, confirmado: bool, dry_run: bool, progreso=None):
-    raise NotImplementedError("Falta capturar las acciones de Almacén y VO.")
+def pasos(c: ClasifCancelacion) -> list[str]:
+    """Lo que se hará con el pedido, en orden."""
+    salida = []
+    if c.mode == MODO_PENDIENTE_DESCARGA:
+        salida += ["Almacén: cancelar", "Almacén: eliminar"]
+    elif c.mode == MODO_CANCELAR:
+        salida += ["Almacén: cancelar", "Telegram: apartar la pieza"]
+    if c.mode in _MODOS_CON_VENTA and not c.venta_cancelada:
+        salida.append(f"VO: anular {c.venta}")
+    if c.correo.plataforma == cx.BPARTS:
+        salida.append("contestar a B-Parts")
+    salida.append("marcar el correo como leído")
+    return salida
+
+
+def texto_telegram(c: ClasifCancelacion) -> str:
+    plataforma = c.correo.nombre_plataforma
+    cabecera = (f"PEDIDO CANCELADO ({plataforma} {c.correo.pedido}, {c.venta}): "
+                f"apartar la pieza.")
+    if not c.piezas_erp:
+        return cabecera
+    consulta = f"Pedido cancelado por {plataforma}: apartar la pieza."
+    return cabecera + "\n\n" + "\n\n".join(texto_mensaje(p, consulta) for p in c.piezas_erp)
+
+
+def _procesar_uno(sesion, sg, cli, c: ClasifCancelacion, firma: str,
+                  telegram: tuple[str, str] | None, hecho: list[str]) -> None:
+    if c.mode in (MODO_PENDIENTE_DESCARGA, MODO_CANCELAR):
+        al.cancelar_pedido(sesion, cli, c.almacen_id)
+        hecho.append("Almacén cancelado")
+        if c.mode == MODO_PENDIENTE_DESCARGA:
+            al.eliminar_pendiente_cancelacion(sesion, cli, c.almacen_id)
+            hecho.append("Almacén eliminado")
+        else:
+            tg.enviar_mensaje(cli, *telegram, texto_telegram(c))
+            hecho.append("avisado el almacén")
+    if c.mode in _MODOS_CON_VENTA and not c.venta_cancelada:
+        devolucion = vp.anular_venta(sesion, cli, c.venta_raw)
+        hecho.append(f"VO anulada (devolución {devolucion.get('id')})")
+    if c.correo.plataforma == cx.BPARTS:
+        texto = cx.TEXTO_YA_RECOGIDO if c.mode == MODO_YA_RECOGIDO else cx.TEXTO_CANCELADO
+        sg.enviar(cli, cx.respuesta(c.correo, texto, firma), c.correo.thread_id)
+        hecho.append("contestado")
+    sg.marcar_leido(cli, c.correo.gmail_id)
+    hecho.append("correo leído")
+
+
+def procesar_cancelaciones(elegidos, *, confirmado: bool, dry_run: bool,
+                           progreso: Progreso = None) -> list[Resultado]:
+    exigir_confirmacion("Almacén, VO y Gmail", confirmado=confirmado, dry_run=dry_run)
+    elegidos = [c for c in elegidos if es_procesable(c)]
+    if dry_run:
+        return [Resultado(c.clave, ESTADO_SIMULADO, "Se haría: " + ", ".join(pasos(c)) + ".")
+                for c in elegidos]
+    resultados = []
+    sesion = vc.SesionVO()
+    sg = gmail.SesionGmail()
+    telegram = (tg.cargar_credenciales() if any(c.mode == MODO_CANCELAR for c in elegidos)
+                else None)
+    with httpx.Client(timeout=60.0) as cli:
+        firma = sg.firma(cli) if any(c.correo.plataforma == cx.BPARTS for c in elegidos) else ""
+        for i, c in enumerate(elegidos, 1):
+            _avisar(progreso, f"{c.correo.nombre_plataforma} {c.correo.pedido} "
+                              f"({i}/{len(elegidos)})…")
+            hecho: list[str] = []
+            try:
+                _procesar_uno(sesion, sg, cli, c, firma, telegram, hecho)
+                resultados.append(Resultado(c.clave, ESTADO_OK, ", ".join(hecho).capitalize()))
+            except Exception as e:  # noqa: BLE001 — se informa de lo que ya se hizo
+                ya = f" (ya hecho: {', '.join(hecho)})" if hecho else ""
+                resultados.append(Resultado(c.clave, ESTADO_ERROR, f"{e}{ya}"))
+    return resultados

@@ -178,6 +178,8 @@ def vo_almacen(monkeypatch):
                         lambda s, c, p: {"data": {"ventas": datos["ventas"]}})
     monkeypatch.setattr(service.vc, "lista_desde_respuesta", lambda d: d["data"]["ventas"])
     monkeypatch.setattr(service.al, "buscar_estados_almacen", lambda s, c, p: datos["estados"])
+    monkeypatch.setattr(service.erp, "buscar_por_id",
+                        lambda s, c, i: service.erp.PiezaErp(1, i, 4, "", "piloto", "", "A-1"))
     return datos
 
 
@@ -186,14 +188,19 @@ def _estado(estado_id, nombre, fecha="2026-11-03"):
 
 
 def _venta(**extra):
-    return {"numero": "VO-1", "codigo_pedido": "3480216", "plataforma_id": 20,
-            "es_devolucion": [], "piezas": [{"id_referencia_plataforma": "564056",
-                                             "nombre": "piloto"}], **extra}
+    # Como la venta real VO-2631145 (RF 5054436) de la captura del 04/11/2026.
+    return {"id": 78195, "numero": "VO-1", "codigo_pedido": "3480216", "plataforma_id": 20,
+            "total": "28.59", "total_envio": "0.00", "total_casco": "0.00",
+            "es_devolucion": [],
+            "piezas": [{"id": 99762, "id_referencia_plataforma": "564056", "nombre": "piloto",
+                        "precio_venta": 28.59, "casco": 0,
+                        "venta_relationship": {"unidades": 1}}], **extra}
 
 
 @pytest.mark.parametrize("estado_id, modo", [
     (1, service.MODO_PENDIENTE_DESCARGA), (2, service.MODO_CANCELAR),
-    (4, service.MODO_CANCELAR), (5, service.MODO_YA_RECOGIDO), (6, service.MODO_YA_CANCELADO)])
+    (4, service.MODO_CANCELAR), (5, service.MODO_YA_RECOGIDO), (6, service.MODO_YA_CANCELADO),
+    (7, service.MODO_EN_CANCELACION)])
 def test_modo_segun_estado_de_almacen(vo_almacen, estado_id, modo):
     vo_almacen["ventas"] = [_venta()]
     vo_almacen["estados"] = [_estado(estado_id, "x")]
@@ -219,9 +226,17 @@ def test_otra_plataforma_con_el_mismo_numero_se_descarta(vo_almacen):
     assert r.mode == service.MODO_CANCELAR and r.venta == "VO-1"
 
 
-def test_no_procesable_en_fase_1():
+def test_procesable_segun_modo_y_plataforma():
+    assert service.es_procesable(service.ClasifCancelacion(
+        _correo(), mode=service.MODO_CANCELAR, venta_raw=_venta()))
     assert not service.es_procesable(service.ClasifCancelacion(_correo(),
                                                                mode=service.MODO_CANCELAR))
+    recogido_bp = service.ClasifCancelacion(_correo(), mode=service.MODO_YA_RECOGIDO)
+    recogido_rf = service.ClasifCancelacion(_correo(plataforma=cx.RF),
+                                            mode=service.MODO_YA_RECOGIDO)
+    assert service.es_procesable(recogido_bp) and not service.es_procesable(recogido_rf)
+    assert not service.es_procesable(service.ClasifCancelacion(_correo(),
+                                                               mode=service.MODO_REVISAR))
 
 
 def test_pantalla_pinta_las_cancelaciones(pantalla_lote, monkeypatch):
@@ -233,7 +248,12 @@ def test_pantalla_pinta_las_cancelaciones(pantalla_lote, monkeypatch):
                                                 almacen_estado="Recogido")])
     assert w.tabla.item(0, 0).text() == "3480216"
     assert w.tabla.item(0, 2).text().endswith("Ya recogido")
-    assert not w.btn_marcar.isEnabled()
+    assert w.btn_marcar.isEnabled()  # B-Parts recogido: se contesta que no se puede
+    detalle = w.tabla.columnCount() - 1
+    assert "contestar a B-Parts" in w.tabla.item(0, detalle).text()
+    w._al_clasificar([service.ClasifCancelacion(_correo(plataforma=cx.RF),
+                                                mode=service.MODO_YA_RECOGIDO)])
+    assert not w.btn_marcar.isEnabled() and "a mano" in w.tabla.item(0, detalle).text()
 
 
 # --- Consultas de recogida de B-Parts -------------------------------------------
