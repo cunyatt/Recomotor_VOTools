@@ -15,7 +15,7 @@ from __future__ import annotations
 from typing import Any, Callable, Sequence
 
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
@@ -126,6 +126,10 @@ class PantallaLote(QWidget):
         Si la plataforma lo define, la tabla gana la columna «Presupuesto VO»
         (antes de «Detalle») y pulsarla abre el presupuesto en el navegador."""
         return ""
+
+    # Pulsar el pedido (columna destacada) lo copia al portapapeles: para
+    # plataformas sin web donde abrirlo (Opisto va por aplicación).
+    COPIAR_PEDIDO = False
 
     # Dentro de PantallaPestanas el título grande lo pone el contenedor.
     EN_PESTANA = False
@@ -373,6 +377,13 @@ class PantallaLote(QWidget):
             item.setToolTip("Abrir el presupuesto en VentaOnline" if url else "")
 
     def _al_pulsar_celda(self, fila: int, columna: int) -> None:
+        if self.COPIAR_PEDIDO and columna == self.COL_DESTACADA:
+            pedido = self.tabla.valor(fila, columna)
+            if pedido:
+                QGuiApplication.clipboard().setText(pedido)
+                self.info.mostrar(f"Pedido {pedido} copiado: pégalo en el buscador de "
+                                  f"{self.TITULO}.", "ok")
+            return
         if columna != self.col_presupuesto:
             return
         item = self.tabla.item(fila, columna)
@@ -418,6 +429,9 @@ class PantallaLote(QWidget):
             filas.append(celdas)
             tonos.append(tono)
         self.tabla.set_filas(filas, tonos, claves=[self.clave(c) for c in self.clasifs])
+        if self.COPIAR_PEDIDO:
+            for f in range(self.tabla.rowCount()):
+                self.tabla.item(f, self.COL_DESTACADA).setToolTip("Pulsa para copiar el pedido")
         self._pintar_presupuestos()
         self._buscar_presupuestos()
         self.pila.setCurrentWidget(self.tabla)

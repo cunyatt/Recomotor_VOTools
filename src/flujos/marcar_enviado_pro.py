@@ -59,6 +59,7 @@ class _ClasifPro:
     trans_value: str = ""  # opció exacta del datalist de PRO, ja resolta
     aviso: str = ""
     error: str = ""
+    estado_almacen: str = ""  # nom de l'estat a Almacén (p.ex. "ASIGNADO")
 
 
 # Estats d'Almacén en què ja es pot marcar enviat: Neryus només RECOGIDO;
@@ -77,22 +78,26 @@ def _decidir_pid(sesion_vo: vc.SesionVO, cli_vo: httpx.Client,
     except al.PedidoNoRecogidoError as e:
         esperats = "/".join(x.lower() for x in e.estados_admitidos)
         return _ClasifPro(fila.pid, fila.plataforma, mode="avisar",
-                          aviso=f"encara no {esperats} (estat: {e.estado_nombre})")
+                          aviso=f"encara no {esperats} (estat: {e.estado_nombre})",
+                          estado_almacen=e.estado_nombre)
     except al.PedidoAlmacenNoEncontradoError as e:
         return _ClasifPro(fila.pid, fila.plataforma, mode="avisar",
-                          aviso=f"no trobat a Almacén — {e}")
+                          aviso=f"no trobat a Almacén — {e}",
+                          estado_almacen="NO ENCONTRADO")
     except al.AlmacenError as e:
         return _ClasifPro(fila.pid, fila.plataforma, mode="fallo",
                           error=f"Almacén: {e}")
 
     if fila.es_neryus:
-        return _ClasifPro(fila.pid, fila.plataforma, mode="neryus")
+        return _ClasifPro(fila.pid, fila.plataforma, mode="neryus",
+                          estado_almacen=seg.estado_nombre)
 
     if fila.es_uwp:
         pieza = al.pieza_por_referencia(seg, None)
         if pieza is None or not pieza.numero_seguimiento or pieza.numero_seguimiento == "-":
             return _ClasifPro(fila.pid, fila.plataforma, mode="avisar",
-                              aviso="sense tracking a Almacén")
+                              aviso="sense tracking a Almacén",
+                              estado_almacen=seg.estado_nombre)
         try:
             trans_value = pro.resolver_transportista(
                 token, cli_pro, fila.pid, pieza.transportista_nombre)
@@ -105,7 +110,8 @@ def _decidir_pid(sesion_vo: vc.SesionVO, cli_vo: httpx.Client,
             transportista_id=pieza.transportista_id,
             transportista_nombre=pieza.transportista_nombre,
             tracking=pieza.numero_seguimiento,
-            trans_value=trans_value)
+            trans_value=trans_value,
+            estado_almacen=seg.estado_nombre)
 
     return _ClasifPro(fila.pid, fila.plataforma, mode="avisar",
                       aviso=f"plataforma PRO desconeguda: {fila.plataforma!r}")

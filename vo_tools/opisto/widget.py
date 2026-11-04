@@ -22,6 +22,7 @@ class OpistoFacturasWidget(PantallaLote):
     TEXTO_SIN_PENDIENTES = "Ningún pedido pendiente de factura en Opisto."
     PIE = "Mostrando {n} pedido(s) con factura pendiente"
     TEXTO_HECHO = "Tramitado"
+    COPIAR_PEDIDO = True
     COLUMNAS = ("Pedido", "Cliente", "Estado", "Fecha", "Total", "Detalle")
     ESTADISTICAS = (("Pendientes de factura", lambda p: True),)
     FUENTE = "opisto_facturas"
@@ -74,6 +75,7 @@ class OpistoEnviosWidget(PantallaLote):
     TEXTO_SIN_PENDIENTES = "Ningún pedido de Opisto pendiente de marcar."
     PIE = "Mostrando {n} pedido(s) no enviados"
     TEXTO_HECHO = "Hecho"
+    COPIAR_PEDIDO = True
     COLUMNAS = ("Pedido", "Cliente", "Estado", "Transportista", "Seguimiento", "Detalle")
     ESTADISTICAS = (
         ("Listos para enviar", lambda c: c.modo == "enviar"),
