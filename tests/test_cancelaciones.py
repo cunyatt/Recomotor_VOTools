@@ -130,6 +130,12 @@ def test_leer_correos_solo_no_leidos_y_solo_cancelaciones():
     assert sum(1 for _, r, _ in vistos if r == "/token") == 1  # el token se reutiliza
 
 
+def test_solo_vale_la_cuenta_de_trabajo():
+    gmail.comprobar_cuenta("VentaOnline@recomotor.com")
+    with pytest.raises(gmail.GmailSinAutorizarError, match="tiene que ser"):
+        gmail.comprobar_cuenta("cunyattt@gmail.com")
+
+
 def test_url_de_autorizacion_pide_solo_gmail_modify_y_pkce():
     url = gmail.url_autorizacion(gmail.ClienteOAuth("cid", "s"), "http://127.0.0.1:5000",
                                  "reto", "estado")
