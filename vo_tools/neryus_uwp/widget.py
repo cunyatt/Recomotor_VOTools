@@ -46,6 +46,9 @@ class NeryusUwpWidget(PantallaLote):
     def es_procesable(self, c: ClasifPro) -> bool:
         return service.es_procesable(c)
 
+    def codigo_vo(self, c: ClasifPro) -> str:
+        return c.pid
+
     def fila(self, c: ClasifPro) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_CLASIF.get(c.mode, (c.mode, "neutro"))
         return ([c.pid, c.plataforma, "", c.transportista_nombre or "", c.tracking,

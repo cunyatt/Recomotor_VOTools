@@ -23,7 +23,7 @@ class OvokoWidget(PantallaLote):
     TEXTO_SIN_PENDIENTES = "No hay ninguna devolución pendiente de factura en Ovoko."
     PIE = "Mostrando {n} factura(s) de devolución"
     TEXTO_HECHO = "Subida"
-    COLUMNAS = ("Order", "Factura VO", "Estado", "Presupuesto", "Return", "Detalle")
+    COLUMNAS = ("Order", "Factura VO", "Estado", "Return", "Detalle")
     ESTADISTICAS = (
         ("Listas para subir", lambda c: c.mode == "a_pujar"),
         ("Revisar a mano", lambda c: c.mode == "avisar"),
@@ -43,9 +43,12 @@ class OvokoWidget(PantallaLote):
     def es_procesable(self, c: ClasifOvoko) -> bool:
         return service.es_procesable(c)
 
+    def codigo_vo(self, c: ClasifOvoko) -> str:
+        return c.order_id
+
     def fila(self, c: ClasifOvoko) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_CLASIF.get(c.mode, (c.mode, "neutro"))
-        return ([c.order_id, c.invoice_number, "", c.numero_presupuesto, c.return_id,
+        return ([c.order_id, c.invoice_number, "", c.return_id,
                  c.aviso or c.error], estado, tono)
 
     def linea_confirmacion(self, c: ClasifOvoko) -> str:

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from typing import Any, Callable, Sequence
 
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox,
     QHBoxLayout,
@@ -23,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from vo_tools import pendientes
+from vo_tools import pendientes, presupuestos_vo
 from vo_tools.errores import describir_error
 from vo_tools.lote import (
     ESTADO_ERROR,
@@ -45,7 +47,14 @@ from vo_tools.ui.components import (
     cabecera_modulo,
     confirmar,
 )
+from vo_tools.ui import theme
 from vo_tools.workers import run_in_thread
+# Búsqueda de presupuestos: hilo aparte del de consultar/procesar (las
+# pruebas sustituyen run_in_thread para hacerlo síncrono y contar tareas).
+from vo_tools.workers import run_in_thread as _en_fondo
+
+COLUMNA_PRESUPUESTO = "Presupuesto VO"
+_ROL_URL = Qt.ItemDataRole.UserRole + 2
 
 ESTADO_RESULTADO: dict[str, tuple[str, str]] = {
     ESTADO_OK: ("Hecho", "ok"),
@@ -112,6 +121,12 @@ class PantallaLote(QWidget):
         """Argumentos extra para ``fn_clasificar`` (p.ej. un límite)."""
         return {}
 
+    def codigo_vo(self, c: Any) -> str:
+        """Código con el que se busca el pedido en VO (``/ventas?search=``).
+        Si la plataforma lo define, la tabla gana la columna «Presupuesto VO»
+        (antes de «Detalle») y pulsarla abre el presupuesto en el navegador."""
+        return ""
+
     # Dentro de PantallaPestanas el título grande lo pone el contenedor.
     EN_PESTANA = False
 
@@ -161,8 +176,16 @@ class PantallaLote(QWidget):
         self.vacio = EmptyState(self.TEXTO_VACIO)
         self.cargando = LoadingState()
         self.error = ErrorState()
-        self.tabla = DataTable(self.COLUMNAS, columna_tono=self.COL_ESTADO,
+        columnas = tuple(self.COLUMNAS)
+        self._con_presupuesto = type(self).codigo_vo is not PantallaLote.codigo_vo
+        self.col_presupuesto = len(columnas) - 1 if self._con_presupuesto else -1
+        if self._con_presupuesto:
+            columnas = columnas[:-1] + (COLUMNA_PRESUPUESTO,) + columnas[-1:]
+        self._presupuestos_intentados: set[str] = set()
+        self._buscando_presupuestos = False
+        self.tabla = DataTable(columnas, columna_tono=self.COL_ESTADO,
                                columna_destacada=self.COL_DESTACADA)
+        self.tabla.cellClicked.connect(self._al_pulsar_celda)
         for w in (self.vacio, self.cargando, self.error, self.tabla):
             self.pila.addWidget(w)
         lay.addWidget(self.pila, 1)
@@ -299,6 +322,64 @@ class PantallaLote(QWidget):
         self.info.mostrar(texto, tono)
         avisar(self, self.TITULO, texto, tono)
 
+    # --- Presupuesto de VO (solo lectura, en segundo plano) -------------------
+
+    def _codigos_vo(self) -> dict[str, str]:
+        """clave de fila -> código para buscar en VO."""
+        return {self.clave(c): str(self.codigo_vo(c) or "").strip() for c in self.clasifs}
+
+    def _buscar_presupuestos(self) -> None:
+        if not self._con_presupuesto or self._buscando_presupuestos:
+            return
+        faltan = [cod for cod in dict.fromkeys(self._codigos_vo().values())
+                  if cod and cod not in self._presupuestos_intentados
+                  and not presupuestos_vo.conocido(cod)[0]]
+        if not faltan:
+            return
+        self._buscando_presupuestos = True
+
+        def fin(_resultado) -> None:
+            self._buscando_presupuestos = False
+            self._presupuestos_intentados.update(faltan)
+            self._pintar_presupuestos()
+
+        _en_fondo(presupuestos_vo.buscar, faltan, on_ok=fin, on_error=fin,
+                  on_progreso=lambda _cod: self._pintar_presupuestos())
+
+    def _pintar_presupuestos(self) -> None:
+        if not self._con_presupuesto:
+            return
+        codigos = self._codigos_vo()
+        col = self.col_presupuesto
+        for fila in range(self.tabla.rowCount()):
+            item = self.tabla.item(fila, col)
+            codigo = codigos.get(self.tabla.clave_de_fila(fila), "")
+            if item is None:
+                continue
+            buscado, p = presupuestos_vo.conocido(codigo) if codigo else (True, None)
+            if p is not None:
+                texto, url = p.numero, p.url
+            elif buscado or codigo in self._presupuestos_intentados:
+                texto, url = "", ""
+            else:
+                texto, url = "…", ""
+            item.setText(texto)
+            item.setData(Qt.ItemDataRole.UserRole, texto)
+            item.setData(_ROL_URL, url)
+            fuente = item.font()
+            fuente.setUnderline(bool(url))
+            item.setFont(fuente)
+            item.setForeground(theme.color("enlace" if url else "texto_suave"))
+            item.setToolTip("Abrir el presupuesto en VentaOnline" if url else "")
+
+    def _al_pulsar_celda(self, fila: int, columna: int) -> None:
+        if columna != self.col_presupuesto:
+            return
+        item = self.tabla.item(fila, columna)
+        url = item.data(_ROL_URL) if item else ""
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
+
     # --- Comunes ------------------------------------------------------------
 
     def _al_fallar(self, exc: BaseException) -> None:
@@ -332,9 +413,13 @@ class PantallaLote(QWidget):
                     estado = self.TEXTO_HECHO
                 celdas[-1] = r.detalle  # la última columna siempre es «Detalle»
             celdas[self.COL_ESTADO] = estado
+            if self._con_presupuesto:
+                celdas.insert(self.col_presupuesto, "")  # lo rellena _pintar_presupuestos
             filas.append(celdas)
             tonos.append(tono)
-        self.tabla.set_filas(filas, tonos)
+        self.tabla.set_filas(filas, tonos, claves=[self.clave(c) for c in self.clasifs])
+        self._pintar_presupuestos()
+        self._buscar_presupuestos()
         self.pila.setCurrentWidget(self.tabla)
         self.pie.setText(self.PIE.format(n=len(self.clasifs)))
         for s, (_, condicion) in zip(self.stats, self.ESTADISTICAS):
