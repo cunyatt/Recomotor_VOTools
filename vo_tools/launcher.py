@@ -4,7 +4,7 @@ módulo se crea la primera vez que se abre y se reutiliza."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRectF, QSettings, QSize, Qt
+from PySide6.QtCore import QPoint, QRectF, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QFontMetrics, QPainter
 from PySide6.QtWidgets import (
     QApplication,
@@ -34,6 +34,12 @@ from vo_tools.ui.iconos import icono
 _ROL_KEY = Qt.ItemDataRole.UserRole
 _ROL_TEXTO = Qt.ItemDataRole.UserRole + 1
 _ROL_CONTADOR = Qt.ItemDataRole.UserRole + 2  # (texto, tono) de la pastilla, o None
+
+# Consulta automática de pendientes (petición del usuario 04/11/2026).
+INTERVALOS_AUTO: tuple[tuple[int, str], ...] = (
+    (0, "Desactivada"), (30, "Cada 30 minutos"), (60, "Cada hora"))
+MINUTOS_AUTO_DEFECTO = 30
+_CLAVE_AUTO = "pendientes/auto_minutos"
 _ANCHO_ABIERTO = 250
 _ANCHO_PLEGADO = 76
 
@@ -142,7 +148,12 @@ class MainWindow(QMainWindow):
         self.perfil = Perfil(usuario_actual(), "VentaOnline")
         self.perfil.pulsado.connect(self.abrir_menu_perfil)
         self.avatar = self.perfil.avatar
+        self._procesador = None
+        # Consulta de pendientes automática (solo lectura) cada N minutos.
+        self._timer_pendientes = QTimer(self)
+        self._timer_pendientes.timeout.connect(self._auto_actualizar)
         self.menu_perfil = self._crear_menu_perfil()
+        self._aplicar_auto_actualizar(self.minutos_auto_actualizar())
         lay.addWidget(self.perfil)
         lay.addSpacing(10)
 
@@ -202,6 +213,20 @@ class MainWindow(QMainWindow):
             accion.triggered.connect(lambda _=False, m=modo: self._cambiar_tema(m))
             grupo.addAction(accion)
             self.acciones_tema[modo] = accion
+        menu.addSeparator()
+        cab = menu.addAction("Actualizar pendientes")
+        cab.setEnabled(False)
+        grupo_auto = QActionGroup(menu)
+        grupo_auto.setExclusive(True)
+        actual_auto = self.minutos_auto_actualizar()
+        self.acciones_auto: dict[int, QAction] = {}
+        for minutos, texto in INTERVALOS_AUTO:
+            accion = menu.addAction(texto)
+            accion.setCheckable(True)
+            accion.setChecked(minutos == actual_auto)
+            accion.triggered.connect(lambda _=False, m=minutos: self.cambiar_auto_actualizar(m))
+            grupo_auto.addAction(accion)
+            self.acciones_auto[minutos] = accion
         menu.addSeparator()
         menu.addAction("Contraseñas…").triggered.connect(self.abrir_credenciales)
         menu.addAction("Buscar actualizaciones").triggered.connect(
@@ -329,6 +354,30 @@ class MainWindow(QMainWindow):
         """Al arrancar: cada plataforma se consulta en su hilo (solo lectura)."""
         pendientes.resumen().actualizar()
 
+    def minutos_auto_actualizar(self) -> int:
+        try:
+            minutos = int(self._ajustes.value(_CLAVE_AUTO, MINUTOS_AUTO_DEFECTO))
+        except (TypeError, ValueError):
+            minutos = MINUTOS_AUTO_DEFECTO
+        return minutos if minutos in dict(INTERVALOS_AUTO) else MINUTOS_AUTO_DEFECTO
+
+    def cambiar_auto_actualizar(self, minutos: int) -> None:
+        self._ajustes.setValue(_CLAVE_AUTO, minutos)
+        self._aplicar_auto_actualizar(minutos)
+
+    def _aplicar_auto_actualizar(self, minutos: int) -> None:
+        self._timer_pendientes.stop()
+        if minutos > 0:
+            self._timer_pendientes.start(minutos * 60_000)
+
+    def _auto_actualizar(self) -> None:
+        """Solo vuelve a consultar: nunca procesa. Se salta la vuelta si ya hay
+        una consulta en marcha o «Procesar todo» está trabajando (las pantallas
+        ocupadas o con resultados a la vista no cambian su lista)."""
+        if self._procesador is not None or pendientes.resumen().ocupado():
+            return
+        self.consultar_pendientes()
+
     def _refrescar_contador(self, key_fuente: str) -> None:
         modulo = pendientes.buscar(key_fuente).modulo
         m = next((x for x in self._modulos if x.key == modulo), None)
@@ -412,7 +461,8 @@ class MainWindow(QMainWindow):
         from vo_tools.procesar_todo import ProcesarTodo
         self._procesador = ProcesarTodo(self, self.pantallas_lote())
         self._procesador.acabado.connect(self._al_procesar_todo)
-        self._procesador.empezar()
+        if not self._procesador.empezar():  # cancelado o nada que hacer
+            self._procesador = None
 
     def _al_procesar_todo(self, resumen: list) -> None:
         texto = "\n".join(f"· {etiqueta}: {detalle}" for etiqueta, detalle in resumen)
