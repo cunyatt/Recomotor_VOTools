@@ -52,6 +52,12 @@ _RE_RF_PIEZA = re.compile(r"^\s*(\S+)\s*-\s*(.+)$")
 
 TEXTO_CANCELADO = ("Buenos días,\n\nPedido cancelado, en breve subimos la nota de crédito "
                    "a la plataforma.\n\nUn saludo")
+# Preguntas de B-Parts «¿está listo para ser recogido?» (textos del usuario 04/11/2026).
+TEXTO_PENDIENTE_RECOGIDA = ("Buenos días,\n\nEl pedido está preparado y pendiente de recogida. "
+                            "En cuanto lo recoja el transportista subiremos el manifiesto a la "
+                            "plataforma.\n\nUn saludo")
+TEXTO_RECOGIDO = ("Buenos días,\n\nEl pedido ya ha sido recogido y el manifiesto está subido a "
+                  "la plataforma.\n\nUn saludo")
 TEXTO_YA_RECOGIDO = ("Buenos días,\n\nNo es posible anular el pedido porque ya ha sido "
                      "recogido de nuestras instalaciones.\n\nUn saludo")
 
@@ -67,6 +73,7 @@ class CorreoCancelacion:
     motivo: str = ""
     piezas_rf: list[tuple[str, str]] = field(default_factory=list)  # (id pieza, nombre)
     es_cancelacion: bool = True
+    es_consulta_recogida: bool = False   # B-Parts: «¿está listo para ser recogido?»
     gmail_id: str = ""
     thread_id: str = ""
     message_id: str = ""          # cabecera Message-ID (para responder en el hilo)
@@ -105,6 +112,11 @@ def menciona_cancelacion(texto: str) -> bool:
     return "cancelacion" in _sin_acentos(texto)
 
 
+def menciona_recogida(texto: str) -> bool:
+    t = _sin_acentos(texto)
+    return "recogido" in t or "recogida" in t
+
+
 def _fecha(msg: EmailMessage) -> datetime | None:
     try:
         return parsedate_to_datetime(str(msg["Date"]))
@@ -141,7 +153,9 @@ def analizar(plataforma: str, raw: bytes, *, gmail_id: str = "",
         else:  # también llega como «B-Parts - Order #3391509» (real, 04/11/2026)
             m = _RE_OVOKO_CUERPO.search(asunto)
             c.pedido = m.group(1) if m else ""
-        c.es_cancelacion = menciona_cancelacion(_texto(msg))
+        texto = _texto(msg)
+        c.es_cancelacion = menciona_cancelacion(texto)
+        c.es_consulta_recogida = not c.es_cancelacion and menciona_recogida(texto)
     elif plataforma == RF:
         html = BeautifulSoup(_html(msg), "html.parser")
         texto = " ".join(html.get_text(" ").split()) or " ".join(_texto(msg).split())
@@ -159,7 +173,7 @@ def analizar(plataforma: str, raw: bytes, *, gmail_id: str = "",
     else:
         raise ValueError(f"Plataforma desconocida: {plataforma}")
     if remitente == NUESTRA_CUENTA:  # nuestra propia respuesta dentro de la etiqueta
-        c.es_cancelacion = False
+        c.es_cancelacion = c.es_consulta_recogida = False
     return c
 
 

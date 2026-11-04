@@ -100,12 +100,14 @@ def _clasificar_uno(sesion, cli, c: cx.CorreoCancelacion) -> ClasifCancelacion:
     return r
 
 
-def leer_correos(sg: gmail.SesionGmail, cli: httpx.Client,
-                 progreso: Progreso = None) -> list[cx.CorreoCancelacion]:
-    """Correos SIN LEER de las dos etiquetas que son cancelaciones."""
+def leer_correos(sg: gmail.SesionGmail, cli: httpx.Client, progreso: Progreso = None, *,
+                 recogidas: bool = False) -> list[cx.CorreoCancelacion]:
+    """Correos SIN LEER de las etiquetas que son cancelaciones (o, con
+    ``recogidas``, las preguntas de recogida de B-Parts)."""
     etiquetas = sg.etiquetas(cli)
     correos: list[cx.CorreoCancelacion] = []
-    for plataforma, nombre in cx.ETIQUETAS.items():
+    plataformas = {cx.BPARTS: cx.ETIQUETAS[cx.BPARTS]} if recogidas else cx.ETIQUETAS
+    for plataforma, nombre in plataformas.items():
         etiqueta = gmail.buscar_etiqueta(etiquetas, nombre)
         if etiqueta is None:
             raise gmail.GmailError(f"No existe la etiqueta «{nombre}» en Gmail.")
@@ -114,7 +116,7 @@ def leer_correos(sg: gmail.SesionGmail, cli: httpx.Client,
             raw, meta = sg.mensaje_raw(cli, m["id"])
             c = cx.analizar(plataforma, raw, gmail_id=m["id"],
                             thread_id=meta.get("threadId") or "")
-            if c.es_cancelacion:
+            if (c.es_consulta_recogida if recogidas else c.es_cancelacion):
                 correos.append(c)
     return correos
 

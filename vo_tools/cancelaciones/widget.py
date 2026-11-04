@@ -7,11 +7,12 @@ from PySide6.QtWidgets import QHBoxLayout
 
 from src.correo import gmail
 from vo_tools import formato
-from vo_tools.cancelaciones import service
+from vo_tools.cancelaciones import recogidas, service
 from vo_tools.cancelaciones.service import ClasifCancelacion
 from vo_tools.errores import describir_error
 from vo_tools.ui.components import Button
 from vo_tools.ui.lote import PantallaLote
+from vo_tools.ui.pestanas import PantallaPestanas
 from vo_tools.workers import run_in_thread
 
 _ACCION = {
@@ -101,3 +102,85 @@ class CancelacionesWidget(PantallaLote):
         self.btn_gmail.setEnabled(True)
         self._pintar_gmail()
         self.info.mostrar(describir_error(exc), "error")
+
+
+# --- Consultas de recogida de B-Parts ------------------------------------------
+
+_ACCION_RECOGIDA = {
+    recogidas.MODO_PENDIENTE: ("Pendiente de recogida", "ok",
+                               "Contestar «pendiente de recogida»."),
+    recogidas.MODO_PREPARAR: ("Preparar ya", "aviso",
+                              "Avisar al almacén por Telegram y contestar «pendiente de "
+                              "recogida»."),
+    recogidas.MODO_RECOGIDO: ("Recogido", "ok", "Contestar «ya recogido, manifiesto subido»."),
+    recogidas.MODO_NO_CONTESTAR: ("No contestar", "neutro",
+                                  "Cancelado en Almacén: no se informa de nada."),
+    recogidas.MODO_REVISAR: ("Revisar", "aviso", ""),
+    recogidas.MODO_FALLO: ("Fallo", "error", ""),
+}
+
+
+class RecogidasWidget(PantallaLote):
+    TITULO = "Consultas de recogida"
+    SUBTITULO = ("Correos sin leer de B-Parts que preguntan si el pedido está listo: se contesta "
+                 "según su estado en Almacén.")
+    TEXTO_CONSULTAR = "Consultar correos"
+    TEXTO_PROCESAR = "Contestar"
+    TEXTO_SIMULACION = "Simulación (no envía nada)"
+    TEXTO_HECHO = "Contestado"
+    TEXTO_VACIO = "Pulsa «Consultar correos» para ver las preguntas de B-Parts."
+    TEXTO_SIN_PENDIENTES = "No hay preguntas de recogida sin leer."
+    PIE = "Mostrando {n} pregunta(s) de recogida"
+    COLUMNAS = ("Pedido", "Correo", "Estado", "Almacén", "Detalle")
+    ESTADISTICAS = (
+        ("Contestar", lambda c: c.mode in (recogidas.MODO_PENDIENTE, recogidas.MODO_RECOGIDO)),
+        ("Preparar ya", lambda c: c.mode == recogidas.MODO_PREPARAR),
+        ("Sin contestar", lambda c: not recogidas.es_procesable(c)),
+    )
+
+    def fn_clasificar(self):
+        return recogidas.clasificar_recogidas
+
+    def fn_procesar(self):
+        return recogidas.procesar_recogidas
+
+    def clave(self, c) -> str:
+        return c.clave
+
+    def es_procesable(self, c) -> bool:
+        return recogidas.es_procesable(c)
+
+    def codigo_vo(self, c) -> str:
+        return c.correo.pedido
+
+    def fila(self, c) -> tuple[list[str], str, str]:
+        estado, tono, detalle = _ACCION_RECOGIDA.get(c.mode, (c.mode, "neutro", ""))
+        return ([c.correo.pedido or "—",
+                 formato.fecha(c.correo.fecha) if c.correo.fecha else "", "",
+                 c.almacen_estado, c.error or c.aviso or detalle], estado, tono)
+
+    def lotes(self, pendientes: list) -> list[tuple[str, list]]:
+        return [("CONTESTAR A B-PARTS", pendientes)]
+
+    def linea_confirmacion(self, c) -> str:
+        texto = "ya recogido" if c.mode == recogidas.MODO_RECOGIDO else "pendiente de recogida"
+        extra = " + aviso al almacén" if c.mode == recogidas.MODO_PREPARAR else ""
+        return f"{c.correo.pedido}: {texto}{extra}"
+
+
+class _CancelacionesPestana(CancelacionesWidget):
+    EN_PESTANA = True
+
+
+class _RecogidasPestana(RecogidasWidget):
+    EN_PESTANA = True
+
+
+class CorreosWidget(PantallaPestanas):
+    """Correos de las plataformas: cancelaciones y preguntas de recogida."""
+
+    def __init__(self) -> None:
+        self.cancelaciones = _CancelacionesPestana()
+        self.recogidas = _RecogidasPestana()
+        super().__init__("Correos", [("Cancelaciones", self.cancelaciones),
+                                     ("Consultas de recogida", self.recogidas)])

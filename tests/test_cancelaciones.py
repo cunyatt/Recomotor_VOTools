@@ -234,3 +234,115 @@ def test_pantalla_pinta_las_cancelaciones(pantalla_lote, monkeypatch):
     assert w.tabla.item(0, 0).text() == "3480216"
     assert w.tabla.item(0, 2).text().endswith("Ya recogido")
     assert not w.btn_marcar.isEnabled()
+
+
+# --- Consultas de recogida de B-Parts -------------------------------------------
+
+from vo_tools.cancelaciones import recogidas  # noqa: E402
+from vo_tools.lote import ConfirmacionRequeridaError  # noqa: E402
+
+_PREGUNTA = ("¿Podría confirmar si el pedido mencionado en el asunto está listo para ser "
+             "recogido?")
+
+
+def _raw_pregunta() -> bytes:
+    from email.message import EmailMessage
+    m = EmailMessage()
+    m["From"] = "Logistics <logistics@b-parts.com>"
+    m["To"] = "comercial@recomotor.com, ventaonline@recomotor.com"
+    m["Subject"] = "B-Parts - Order #3391509"
+    m["Message-ID"] = "<abc@intercom>"
+    m["Date"] = "Tue, 04 Nov 2026 15:00:00 +0000"
+    m.set_content("Buenas tardes, " + _PREGUNTA)
+    return m.as_bytes()
+
+
+def test_pregunta_de_recogida_no_es_cancelacion():
+    c = cx.analizar(cx.BPARTS, _raw_pregunta())
+    assert c.pedido == "3391509" and c.es_consulta_recogida and not c.es_cancelacion
+    cancel = cx.analizar(cx.BPARTS, _raw("correo_bparts_cancelacion.eml"))
+    assert cancel.es_cancelacion and not cancel.es_consulta_recogida
+
+
+@pytest.mark.parametrize("estado_id, modo", [
+    (1, recogidas.MODO_PREPARAR), (2, recogidas.MODO_PREPARAR), (3, recogidas.MODO_PENDIENTE),
+    (4, recogidas.MODO_PENDIENTE), (5, recogidas.MODO_RECOGIDO),
+    (6, recogidas.MODO_NO_CONTESTAR)])
+def test_respuesta_segun_estado_de_almacen(estado_id, modo):
+    assert recogidas.modo_por_estado(estado_id) == modo
+    assert recogidas.es_procesable(recogidas.ClasifRecogida(_correo(), mode=modo)) == (
+        modo != recogidas.MODO_NO_CONTESTAR)
+
+
+def _recogida(modo, piezas=()):
+    c = cx.analizar(cx.BPARTS, _raw_pregunta(), gmail_id="g9", thread_id="t9")
+    return recogidas.ClasifRecogida(c, mode=modo, piezas=list(piezas))
+
+
+def test_textos_de_respuesta_y_de_telegram():
+    assert "ya ha sido recogido" in recogidas.texto_respuesta(_recogida(recogidas.MODO_RECOGIDO))
+    assert "pendiente de recogida" in recogidas.texto_respuesta(
+        _recogida(recogidas.MODO_PREPARAR))
+    p = recogidas.erp.PiezaErp(1, "564056", 2, "", "piloto", "", "B-3")
+    t = recogidas.texto_telegram(_recogida(recogidas.MODO_PREPARAR, [p]))
+    assert t.startswith("PREPARAR LO ANTES POSIBLE: B-Parts pregunta por el pedido 3391509.")
+    assert "ID pieza: 564056" in t and "Ubicación: B-3" in t
+
+
+def test_procesar_exige_confirmacion_y_simula():
+    with pytest.raises(ConfirmacionRequeridaError):
+        recogidas.procesar_recogidas([_recogida(recogidas.MODO_PENDIENTE)],
+                                     confirmado=False, dry_run=False)
+    r = recogidas.procesar_recogidas([_recogida(recogidas.MODO_PREPARAR),
+                                      _recogida(recogidas.MODO_NO_CONTESTAR)],
+                                     confirmado=False, dry_run=True)
+    assert len(r) == 1 and r[0].estado == "SIMULADO" and "Telegram" in r[0].detalle
+
+
+class _GmailFalso:
+    def __init__(self, falla_envio=False):
+        self.hechos, self.falla_envio = [], falla_envio
+
+    def firma(self, cli):
+        return "<i>firma</i>"
+
+    def enviar(self, cli, mensaje, thread_id=""):
+        if self.falla_envio:
+            raise gmail.GmailError("Gmail: HTTP 500")
+        self.hechos.append(("enviar", mensaje["Subject"], thread_id,
+                            mensaje.get_body(("plain",)).get_content()))
+
+    def marcar_leido(self, cli, mid):
+        self.hechos.append(("leido", mid))
+
+
+def test_procesar_avisa_contesta_y_marca(monkeypatch):
+    sg, telegramas = _GmailFalso(), []
+    monkeypatch.setattr(recogidas.gmail, "SesionGmail", lambda: sg)
+    monkeypatch.setattr(recogidas.tg, "cargar_credenciales", lambda: ("tok", "-1"))
+    monkeypatch.setattr(recogidas.tg, "enviar_mensaje",
+                        lambda cli, tok, chat, texto: telegramas.append(texto))
+    r = recogidas.procesar_recogidas([_recogida(recogidas.MODO_PREPARAR)],
+                                     confirmado=True, dry_run=False)
+    assert r[0].estado == "OK"
+    assert len(telegramas) == 1 and "3391509" in telegramas[0]
+    assert sg.hechos[0][:3] == ("enviar", "Re: B-Parts - Order #3391509", "t9")
+    assert "pendiente de recogida" in sg.hechos[0][3]
+    assert sg.hechos[1] == ("leido", "g9")
+
+
+def test_si_falla_la_respuesta_no_se_marca_como_leido(monkeypatch):
+    sg = _GmailFalso(falla_envio=True)
+    monkeypatch.setattr(recogidas.gmail, "SesionGmail", lambda: sg)
+    r = recogidas.procesar_recogidas([_recogida(recogidas.MODO_RECOGIDO)],
+                                     confirmado=True, dry_run=False)
+    assert r[0].estado == "ERROR" and sg.hechos == []
+
+
+def test_modulo_correos_tiene_las_dos_pestanas(qapp, monkeypatch):
+    monkeypatch.setattr(gmail, "autorizado", lambda: True)
+    from vo_tools.cancelaciones.widget import CorreosWidget
+    w = CorreosWidget()
+    assert [w.pestanas.tabText(i) for i in range(w.pestanas.count())] == [
+        "Cancelaciones", "Consultas de recogida"]
+    assert w.cancelaciones.btn_gmail.text() == "Gmail conectado"

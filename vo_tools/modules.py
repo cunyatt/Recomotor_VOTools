@@ -70,8 +70,8 @@ def _crear_consultas_almacen() -> QWidget:
 
 
 def _crear_cancelaciones() -> QWidget:
-    from vo_tools.cancelaciones.widget import CancelacionesWidget
-    return CancelacionesWidget()
+    from vo_tools.cancelaciones.widget import CorreosWidget
+    return CorreosWidget()
 
 
 def _crear_ovoko() -> QWidget:
@@ -104,10 +104,10 @@ MODULOS: tuple[ModuleDef, ...] = (
     ModuleDef("ovoko", "Ovoko", "Reembolsos", "Plataformas", "reembolso",
               "Marketplaces", "Subir las facturas de crédito de los reembolsos pendientes.",
               crear=_crear_ovoko),
-    ModuleDef("cancelaciones", "Cancelaciones", "Ovoko, B-Parts y RF por correo", "Plataformas",
+    ModuleDef("correos", "Correos", "Cancelaciones y recogidas", "Plataformas",
               "correo", "Marketplaces",
-              "Pedidos cancelados que llegan por correo (Ovoko, B-Parts y RecambioFácil), con su venta en VO "
-              "y su estado en Almacén.",
+              "Pedidos cancelados por correo (Ovoko, B-Parts y RecambioFácil) y respuestas a "
+              "las preguntas de recogida de B-Parts según el estado en Almacén.",
               crear=_crear_cancelaciones),
     ModuleDef("consultas_almacen", "Consultas almacén", "Telegram del almacén", "Almacén",
               "mensaje", "Común",
