@@ -110,8 +110,8 @@ _ACCION_RECOGIDA = {
     recogidas.MODO_PENDIENTE: ("Pendiente de recogida", "ok",
                                "Contestar «pendiente de recogida»."),
     recogidas.MODO_PREPARAR: ("Preparar ya", "aviso",
-                              "Avisar al almacén por Telegram y contestar «pendiente de "
-                              "recogida»."),
+                              "Avisar al almacén por Telegram y contestar «estamos "
+                              "preparando el pedido»."),
     recogidas.MODO_RECOGIDO: ("Recogido", "ok", "Contestar «ya recogido, manifiesto subido»."),
     recogidas.MODO_NO_CONTESTAR: ("No contestar", "neutro",
                                   "Cancelado en Almacén: no se informa de nada."),
@@ -163,7 +163,9 @@ class RecogidasWidget(PantallaLote):
         return [("CONTESTAR A B-PARTS", pendientes)]
 
     def linea_confirmacion(self, c) -> str:
-        texto = "ya recogido" if c.mode == recogidas.MODO_RECOGIDO else "pendiente de recogida"
+        texto = {recogidas.MODO_RECOGIDO: "ya recogido",
+                 recogidas.MODO_PREPARAR: "estamos preparando el pedido"}.get(
+            c.mode, "pendiente de recogida")
         extra = " + aviso al almacén" if c.mode == recogidas.MODO_PREPARAR else ""
         return f"{c.correo.pedido}: {texto}{extra}"
 

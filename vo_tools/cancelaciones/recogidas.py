@@ -125,7 +125,11 @@ def es_procesable(c: ClasifRecogida) -> bool:
 
 
 def texto_respuesta(c: ClasifRecogida) -> str:
-    return cx.TEXTO_RECOGIDO if c.mode == MODO_RECOGIDO else cx.TEXTO_PENDIENTE_RECOGIDA
+    if c.mode == MODO_RECOGIDO:
+        return cx.TEXTO_RECOGIDO
+    if c.mode == MODO_PREPARAR:  # aún sin descargar/preparar en Almacén
+        return cx.TEXTO_PREPARANDO
+    return cx.TEXTO_PENDIENTE_RECOGIDA
 
 
 def texto_telegram(c: ClasifRecogida) -> str:
@@ -138,9 +142,11 @@ def texto_telegram(c: ClasifRecogida) -> str:
 
 
 def _acciones(c: ClasifRecogida) -> str:
+    contestar = {MODO_RECOGIDO: "contestar «ya recogido»",
+                 MODO_PREPARAR: "contestar «estamos preparando el pedido»"}
     pasos = ["avisar al almacén por Telegram"] if c.mode == MODO_PREPARAR else []
-    pasos += ["contestar «ya recogido»" if c.mode == MODO_RECOGIDO
-              else "contestar «pendiente de recogida»", "marcar el correo como leído"]
+    pasos += [contestar.get(c.mode, "contestar «pendiente de recogida»"),
+              "marcar el correo como leído"]
     return ", ".join(pasos)
 
 

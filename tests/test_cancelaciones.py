@@ -282,7 +282,9 @@ def _recogida(modo, piezas=()):
 def test_textos_de_respuesta_y_de_telegram():
     assert "ya ha sido recogido" in recogidas.texto_respuesta(_recogida(recogidas.MODO_RECOGIDO))
     assert "pendiente de recogida" in recogidas.texto_respuesta(
-        _recogida(recogidas.MODO_PREPARAR))
+        _recogida(recogidas.MODO_PENDIENTE))
+    preparando = recogidas.texto_respuesta(_recogida(recogidas.MODO_PREPARAR))
+    assert "Estamos preparando el pedido" in preparando and "preparado y" not in preparando
     p = recogidas.erp.PiezaErp(1, "564056", 2, "", "piloto", "", "B-3")
     t = recogidas.texto_telegram(_recogida(recogidas.MODO_PREPARAR, [p]))
     assert t.startswith("PREPARAR LO ANTES POSIBLE: B-Parts pregunta por el pedido 3391509.")
@@ -327,7 +329,7 @@ def test_procesar_avisa_contesta_y_marca(monkeypatch):
     assert r[0].estado == "OK"
     assert len(telegramas) == 1 and "3391509" in telegramas[0]
     assert sg.hechos[0][:3] == ("enviar", "Re: B-Parts - Order #3391509", "t9")
-    assert "pendiente de recogida" in sg.hechos[0][3]
+    assert "Estamos preparando el pedido" in sg.hechos[0][3]
     assert sg.hechos[1] == ("leido", "g9")
 
 

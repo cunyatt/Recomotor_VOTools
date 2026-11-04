@@ -56,6 +56,8 @@ TEXTO_CANCELADO = ("Buenos días,\n\nPedido cancelado, en breve subimos la nota 
 TEXTO_PENDIENTE_RECOGIDA = ("Buenos días,\n\nEl pedido está preparado y pendiente de recogida. "
                             "En cuanto lo recoja el transportista subiremos el manifiesto a la "
                             "plataforma.\n\nUn saludo")
+TEXTO_PREPARANDO = ("Buenos días,\n\nEstamos preparando el pedido. En cuanto lo recoja el "
+                    "transportista subiremos el manifiesto a la plataforma.\n\nUn saludo")
 TEXTO_RECOGIDO = ("Buenos días,\n\nEl pedido ya ha sido recogido y el manifiesto está subido a "
                   "la plataforma.\n\nUn saludo")
 TEXTO_YA_RECOGIDO = ("Buenos días,\n\nNo es posible anular el pedido porque ya ha sido "
