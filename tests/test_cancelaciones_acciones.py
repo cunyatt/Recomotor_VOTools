@@ -85,11 +85,14 @@ def test_vo_anular_venta_postea_la_devolucion(monkeypatch):
 # --- Proceso completo con escrituras falsas --------------------------------------
 
 class _GmailFalso:
-    def __init__(self, hechos):
-        self.hechos = hechos
+    def __init__(self, hechos, hilo=()):
+        self.hechos, self.hilo = hechos, list(hilo)
 
     def firma(self, cli):
         return ""
+
+    def remitentes_hilo(self, cli, thread_id):
+        return self.hilo
 
     def enviar(self, cli, mensaje, thread_id=""):
         texto = mensaje.get_body(("plain",)).get_content()
@@ -191,3 +194,18 @@ def test_pasos_previstos():
         "contestar a B-Parts", "marcar el correo como leído"]
     assert service.pasos(_clasif(service.MODO_YA_CANCELADO, plataforma=cx.RF,
                                  venta_cancelada=True)) == ["marcar el correo como leído"]
+
+
+def test_b_parts_ya_contestado_no_se_vuelve_a_contestar(hechos, monkeypatch):
+    sg = _GmailFalso(hechos, hilo=[("ventaonline@recomotor.com", 99)])
+    monkeypatch.setattr(service.gmail, "SesionGmail", lambda: sg)
+    c = _clasif(service.MODO_YA_CANCELADO)
+    c.correo.fecha_interna = 10
+    r = _procesar(c)
+    assert r[0].estado == "OK" and "ya estaba contestado" in r[0].detalle
+    assert [h[0] for h in hechos] == ["vo_anular", "leido"]
+
+
+def test_pasos_avisan_si_ya_se_contesto():
+    c = _clasif(service.MODO_YA_CANCELADO, ya_contestado=True)
+    assert "ya contestado antes: no se repite" in service.pasos(c)

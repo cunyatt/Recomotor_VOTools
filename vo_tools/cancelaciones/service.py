@@ -75,12 +75,22 @@ class ClasifCancelacion:
     piezas_erp: list[erp.PiezaErp] = field(default_factory=list)  # con ubicación (Telegram)
     almacen_id: int = 0
     almacen_estado: str = ""
+    ya_contestado: bool = False     # en el hilo ya hay una respuesta nuestra posterior
     aviso: str = ""
     error: str = ""
 
     @property
     def clave(self) -> str:
         return f"{self.correo.plataforma}:{self.correo.pedido or self.correo.gmail_id}"
+
+
+def ya_contestado(sg: gmail.SesionGmail, cli: httpx.Client, c: cx.CorreoCancelacion) -> bool:
+    """True si en el hilo hay un mensaje nuestro posterior al correo: no se
+    vuelve a contestar (puede que se contestara a mano, incluso mal)."""
+    if not c.thread_id:
+        return False
+    return any(remitente == cx.NUESTRA_CUENTA and fecha > c.fecha_interna
+               for remitente, fecha in sg.remitentes_hilo(cli, c.thread_id))
 
 
 def _ventas(sesion, cli, c: cx.CorreoCancelacion) -> list[dict]:
@@ -152,6 +162,7 @@ def leer_correos(sg: gmail.SesionGmail, cli: httpx.Client, progreso: Progreso = 
             raw, meta = sg.mensaje_raw(cli, m["id"])
             c = cx.analizar(plataforma, raw, gmail_id=m["id"],
                             thread_id=meta.get("threadId") or "")
+            c.fecha_interna = int(meta.get("internalDate") or 0)
             if (c.es_consulta_recogida if recogidas else c.es_cancelacion):
                 correos.append(c)
     return correos
@@ -167,7 +178,10 @@ def clasificar_cancelaciones(progreso: Progreso = None) -> list[ClasifCancelacio
             _avisar(progreso,
                     f"Comprobando {c.nombre_plataforma} {c.pedido} ({i}/{len(correos)})…")
             try:
-                salida.append(_clasificar_uno(sesion, cli, c))
+                r = _clasificar_uno(sesion, cli, c)
+                if c.plataforma == cx.BPARTS:
+                    r.ya_contestado = ya_contestado(sg, cli, c)
+                salida.append(r)
             except (vc.AuthVOError, vc.SinCredencialesVOError):
                 raise
             except Exception as e:  # noqa: BLE001 — un fallo no tapa los demás
@@ -198,7 +212,8 @@ def pasos(c: ClasifCancelacion) -> list[str]:
     if c.mode in _MODOS_CON_VENTA and not c.venta_cancelada:
         salida.append(f"VO: anular {c.venta}")
     if c.correo.plataforma == cx.BPARTS:
-        salida.append("contestar a B-Parts")
+        salida.append("ya contestado antes: no se repite" if c.ya_contestado
+                      else "contestar a B-Parts")
     salida.append("marcar el correo como leído")
     return salida
 
@@ -228,9 +243,13 @@ def _procesar_uno(sesion, sg, cli, c: ClasifCancelacion, firma: str,
         devolucion = vp.anular_venta(sesion, cli, c.venta_raw)
         hecho.append(f"VO anulada (devolución {devolucion.get('id')})")
     if c.correo.plataforma == cx.BPARTS:
-        texto = cx.TEXTO_YA_RECOGIDO if c.mode == MODO_YA_RECOGIDO else cx.TEXTO_CANCELADO
-        sg.enviar(cli, cx.respuesta(c.correo, texto, firma), c.correo.thread_id)
-        hecho.append("contestado")
+        # Se vuelve a mirar justo antes: alguien puede haber contestado a mano.
+        if c.ya_contestado or ya_contestado(sg, cli, c.correo):
+            hecho.append("ya estaba contestado (no se repite)")
+        else:
+            texto = cx.TEXTO_YA_RECOGIDO if c.mode == MODO_YA_RECOGIDO else cx.TEXTO_CANCELADO
+            sg.enviar(cli, cx.respuesta(c.correo, texto, firma), c.correo.thread_id)
+            hecho.append("contestado")
     sg.marcar_leido(cli, c.correo.gmail_id)
     hecho.append("correo leído")
 

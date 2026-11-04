@@ -78,6 +78,7 @@ class CorreoCancelacion:
     es_consulta_recogida: bool = False   # B-Parts: «¿está listo para ser recogido?»
     gmail_id: str = ""
     thread_id: str = ""
+    fecha_interna: int = 0        # internalDate de Gmail (ms): para ver si ya contestamos
     message_id: str = ""          # cabecera Message-ID (para responder en el hilo)
     referencias: str = ""
     responder_a: str = ""

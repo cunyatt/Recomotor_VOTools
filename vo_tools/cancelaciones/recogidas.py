@@ -160,6 +160,12 @@ def procesar_recogidas(elegidos, *, confirmado: bool, dry_run: bool,
             _avisar(progreso, f"B-Parts {c.correo.pedido} ({i}/{len(elegidos)})…")
             hecho: list[str] = []
             try:
+                if cancel.ya_contestado(sg, cli, c.correo):
+                    # Contestado antes (a mano o en otra vuelta): no se repite nada.
+                    sg.marcar_leido(cli, c.correo.gmail_id)
+                    resultados.append(Resultado(
+                        c.clave, ESTADO_OK, "Ya estaba contestado: solo marcado como leído"))
+                    continue
                 if c.mode == MODO_PREPARAR:
                     tg.enviar_mensaje(cli, *telegram, texto_telegram(c))
                     hecho.append("avisado el almacén")
