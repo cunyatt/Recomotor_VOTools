@@ -46,6 +46,8 @@ FUENTES: tuple[Fuente, ...] = (
            "clasificar_facturas", "factura_procesable"),
     Fuente("opisto_envios", "opisto", "Envíos", "vo_tools.opisto.service",
            "clasificar_envios", "envio_procesable"),
+    Fuente("opisto_preparar", "opisto", "Para preparar", "vo_tools.opisto.service",
+           "clasificar_para_preparar", "para_preparar_procesable"),
     Fuente("ecooparts_envios", "ecooparts", "Envíos y roturas", "vo_tools.ecooparts.service",
            "clasificar_envios", "envio_procesable"),
     # Al arrancar solo los 20 Enviado más recientes, como la pantalla por defecto.

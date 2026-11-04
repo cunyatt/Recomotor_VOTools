@@ -10,12 +10,18 @@ Envíos
   consola para cada pedido no enviado (enviar / cancelar / sin seguimiento).
 - ``procesar_envios``: ``_actualizar_estado_opisto`` (estado 3 o 5).
 
+Para preparar
+- ``clasificar_para_preparar``: solo LECTURA, pestaña «Para preparar» + venta en VO.
+- ``procesar_para_preparar``: AlterCommande a Preparado (con email) o Cancelado
+  (subiendo antes la factura si falta).
+
 Todo lo que escribe exige ``confirmado=True`` salvo en simulación. Igual que
 en consola, Opisto no tiene log de auditoría propio.
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Sequence
 
 import httpx
@@ -38,7 +44,8 @@ from vo_tools.lote import (
 
 __all__ = ["ClasifEnvioOpisto", "clasificar_envios", "clasificar_facturas",
            "procesar_envios", "subir_facturas", "MODOS_ENVIO", "factura_procesable",
-           "envio_procesable"]
+           "envio_procesable", "ClasifParaPreparar", "clasificar_para_preparar",
+           "procesar_para_preparar", "para_preparar_procesable"]
 
 MODOS_ENVIO = ("enviar", "cancelar")
 
@@ -137,3 +144,130 @@ def procesar_envios(clasifs: Sequence[ClasifEnvioOpisto], *, confirmado: bool = 
                 "Marcado como cancelado." if c.modo == "cancelar"
                 else "Marcado como enviado."))
     return resultados
+
+
+# --- Para preparar → Preparado / Cancelado -----------------------------------
+#
+# Pestaña «Para preparar» de Opisto Connect (EtatPreparation=1). Reglas del
+# usuario (04/11/2026): venta cancelada en VO → Cancelado, subiendo antes la
+# factura de la venta si el pedido aún no la tiene; el resto → Preparado, con
+# el email «su pedido está preparado» al cliente. Cómo se escribe: ver
+# «Para preparar» en src/marketplaces/opisto/client.py (captura real).
+
+MODO_PREPARAR = "preparar"
+MODO_CANCELAR_PP = "cancelar"
+MODO_REVISAR_PP = "revisar"
+MODO_FALLO_PP = "fallo"
+MODOS_PARA_PREPARAR = (MODO_PREPARAR, MODO_CANCELAR_PP)
+
+
+@dataclass
+class ClasifParaPreparar:
+    pedido: oc.PedidoLigero
+    modo: str
+    venta: str = ""                 # VO-… de la venta del pedido
+    factura_pendiente: bool = False  # Statut=Commande: hay que subir la factura
+    aviso: str = ""
+    error: str = ""
+
+
+def para_preparar_procesable(c: ClasifParaPreparar) -> bool:
+    return c.modo in MODOS_PARA_PREPARAR
+
+
+def _venta_vo(sesion_vo: vc.SesionVO, cli: httpx.Client, pedido_id: str) -> dict | None:
+    ventas = vc.lista_desde_respuesta(vc.buscar_ventas_por_pedido(sesion_vo, cli, pedido_id))
+    return next((v for v in ventas if str(v.get("codigo_pedido")) == str(pedido_id)), None)
+
+
+def clasificar_para_preparar(progreso: Progreso = None) -> list[ClasifParaPreparar]:
+    """Solo LECTURA: lista «Para preparar» de Opisto y la venta de cada uno en VO."""
+    sesion_op = oc.SesionOpisto()
+    sesion_vo = vc.SesionVO()
+    casse_id = _casse_id(sesion_op)
+    with httpx.Client(timeout=60.0) as cli:
+        avisar(progreso, "Obteniendo pedidos «Para preparar» de Opisto…")
+        pedidos = oc.listar_para_preparar(sesion_op, cli, casse_id)
+        resultado: list[ClasifParaPreparar] = []
+        for i, p in enumerate(pedidos, 1):
+            avisar(progreso, f"Comprobando {i}/{len(pedidos)} — pedido {p.id} en VO")
+            try:
+                venta = _venta_vo(sesion_vo, cli, p.id)
+            except Exception as e:  # noqa: BLE001 — un pedido roto no para el resto
+                resultado.append(ClasifParaPreparar(p, MODO_FALLO_PP, error=f"VO: {e}"))
+                continue
+            if venta is None:
+                resultado.append(ClasifParaPreparar(p, MODO_REVISAR_PP,
+                                                    aviso="Sin venta en VO con este pedido"))
+                continue
+            numero = str(venta.get("numero") or "")
+            if vc.es_venta_cancelada(venta):
+                pendiente = p.statut == "Commande"
+                resultado.append(ClasifParaPreparar(
+                    p, MODO_CANCELAR_PP, numero, pendiente,
+                    aviso=("Venta cancelada: se sube la factura y se cancela" if pendiente
+                           else "Venta cancelada (factura ya subida)")))
+            else:
+                resultado.append(ClasifParaPreparar(p, MODO_PREPARAR, numero))
+    return resultado
+
+
+def procesar_para_preparar(clasifs: Sequence[ClasifParaPreparar], *, confirmado: bool = False,
+                           dry_run: bool = False,
+                           progreso: Progreso = None) -> list[Resultado]:
+    exigir_confirmacion("Opisto", confirmado=confirmado, dry_run=dry_run)
+    seleccion = [c for c in clasifs if para_preparar_procesable(c)]
+    if dry_run:
+        return [Resultado(c.pedido.id, ESTADO_SIMULADO, _simulacion_pp(c)) for c in seleccion]
+    sesion_op = oc.SesionOpisto()
+    casse_id = _casse_id(sesion_op)
+    resultados: list[Resultado] = []
+    with httpx.Client(timeout=60.0) as cli:
+        for i, c in enumerate(seleccion, 1):
+            avisar(progreso, f"Actualizando {i}/{len(seleccion)} — pedido {c.pedido.id}")
+            resultados.append(_procesar_uno_pp(sesion_op, cli, casse_id, c, progreso))
+    return resultados
+
+
+def _simulacion_pp(c: ClasifParaPreparar) -> str:
+    if c.modo == MODO_CANCELAR_PP:
+        return ("Simulación: se subiría la factura y se marcaría CANCELADO." if c.factura_pendiente
+                else "Simulación: se marcaría CANCELADO.")
+    return "Simulación: se marcaría PREPARADO y se avisaría al cliente por email."
+
+
+def _procesar_uno_pp(sesion_op: oc.SesionOpisto, cli: httpx.Client, casse_id: int,
+                     c: ClasifParaPreparar, progreso: Progreso) -> Resultado:
+    order_id = int(c.pedido.id)
+    objetivo = oc.ESTADO_CANCELADO if c.modo == MODO_CANCELAR_PP else oc.ESTADO_PREPARADO
+    notas: list[str] = []
+    if c.modo == MODO_CANCELAR_PP and c.factura_pendiente:
+        avisar(progreso, f"Subiendo la factura de {c.pedido.id}…")
+        estado, detalle = sf._subir_factura_pedido(sesion_op, cli, casse_id, c.pedido.id,
+                                                   log=lambda _t: None)
+        if estado not in ("ok", "omitido"):
+            return Resultado(c.pedido.id, ESTADO_ERROR,
+                             f"Factura: {detalle} No se ha cancelado.")
+        notas.append("factura subida" if estado == "ok" else "factura ya estaba")
+    try:
+        commande = oc.get_commande(sesion_op, cli, order_id, casse_id)
+        mutado = oc.mutar_commande_estado_preparacion(commande, objetivo)
+        oc.alter_commande(sesion_op, cli, mutado)
+        final = oc.statut_livraison(oc.get_commande(sesion_op, cli, order_id, casse_id))
+    except Exception as e:  # noqa: BLE001 — se informa y se sigue con el siguiente
+        return Resultado(c.pedido.id, ESTADO_ERROR, "; ".join(notas + [str(e)]))
+    finally:
+        oc.liberar_commande_silencioso(sesion_op, cli, order_id)
+    if final != objetivo:
+        return Resultado(c.pedido.id, ESTADO_NO_VERIFICADO,
+                         f"Opisto devuelve StatutLivraison={final!r}: revisar a mano.")
+    if objetivo == oc.ESTADO_PREPARADO:
+        try:
+            oc.enviar_email_preparado(sesion_op, cli, commande, order_id)
+            notas.append("email enviado")
+        except ValueError as e:
+            notas.append(f"sin email ({e})")
+        except Exception as e:  # noqa: BLE001 — el estado ya está bien
+            notas.append(f"email falló: {e}")
+    texto = "Preparado" if objetivo == oc.ESTADO_PREPARADO else "Cancelado"
+    return Resultado(c.pedido.id, ESTADO_OK, texto + (f" ({', '.join(notas)})" if notas else ""))

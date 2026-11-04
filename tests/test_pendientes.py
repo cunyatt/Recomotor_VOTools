@@ -45,6 +45,7 @@ def _sin_credenciales_rp(**_):
 _MODOS = {
     (s_op, "clasificar_facturas"): ["", "", ""],
     (s_op, "clasificar_envios"): ["enviar", "cancelar", "sin_seguimiento", "fallo"],
+    (s_op, "clasificar_para_preparar"): ["preparar", "cancelar", "revisar"],
     (s_ec, "clasificar_envios"): ["enviado_normal", "rotura_total", "avisar"],
     (s_ec, "clasificar_facturas"): ["a_pujar", "avisar"],
     (s_fc, "clasificar_pendientes"): ["ok", "ok", "fallo"],
@@ -52,12 +53,13 @@ _MODOS = {
     (s_np, "clasificar_pedidos"): ["crear", "no_disponible", "revisar"],
     (s_ov, "clasificar_pendientes"): [],
 }
-_ESPERADOS = {"opisto_facturas": 3, "opisto_envios": 2, "ecooparts_envios": 2,
+_ESPERADOS = {"opisto_facturas": 3, "opisto_envios": 2, "opisto_preparar": 2, "ecooparts_envios": 2,
               "ecooparts_facturas": 1, "francecasse": 2, "neryus_uwp": 2, "neryus_pedidos": 2,
               "ovoko": 0}
 
 # Funciones que escriben: si alguna se llama, la prueba falla.
 _ESCRITURAS = ((s_op, "subir_facturas"), (s_op, "procesar_envios"),
+               (s_op, "procesar_para_preparar"),
                (s_ec, "procesar_envios"), (s_ec, "subir_facturas"),
                (s_rp, "marcar_enviados"), (s_fc, "marcar_enviados"),
                (s_ny, "marcar_enviados"), (s_np, "procesar_pedidos"),
@@ -136,7 +138,7 @@ def test_cuenta_solo_procesables_y_aisla_fallos(qapp, servicios, hilos_sincronos
     assert not r.ocupado()
     # Ecooparts facturas: solo los 20 Enviado más recientes, como la pantalla.
     assert ("vo_tools.ecooparts.service.clasificar_facturas", {"limite": 20}) in servicios
-    assert r.total_modulo("opisto") == (5, False)
+    assert r.total_modulo("opisto") == (7, False)  # facturas 3 + envíos 2 + preparar 2
     assert r.total_modulo("ricambipro") == (0, True)
 
 
@@ -185,7 +187,7 @@ def test_inicio_y_menu_ensenan_los_pendientes(qapp, servicios, hilos_sincronos):
     assert "set_Credenciales" not in inicio.contadores["opisto_facturas"].toolTip()
 
     opisto, ricambi, ovoko = (win._item_menu(k) for k in ("opisto", "ricambipro", "ovoko"))
-    assert opisto.data(_ROL_CONTADOR) == ("5", "cuenta")
+    assert opisto.data(_ROL_CONTADOR) == ("7", "cuenta")
     assert "Facturas: 3 pendiente(s)" in opisto.toolTip()
     assert "Envíos: 2 pendiente(s)" in opisto.toolTip()
     assert ricambi.data(_ROL_CONTADOR) == ("!", "error")

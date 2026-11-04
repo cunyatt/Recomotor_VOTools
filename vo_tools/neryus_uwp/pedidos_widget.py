@@ -125,10 +125,12 @@ class CrearPedidosNeryusWidget(PantallaLote):
         self._pintar_usuario()
         return True
 
-    def marcar(self) -> None:
+    def lote_delicado(self, nombre_lote: str) -> bool:
+        return nombre_lote == _LOTE_NO_DISPONIBLE  # Neryus ve el «no disponible»
+
+    def preparar_proceso(self) -> bool:
         hay_ventas = any(p.modo in pn.MODOS_VENTA for p in self.pendientes_de_procesar())
-        if (hay_ventas and not self.chk_simulacion.isChecked()
-                and service.usuario_vo.usuario is None and not self.elegir_usuario()):
+        if hay_ventas and service.usuario_vo.usuario is None and not self.elegir_usuario():
             self.info.mostrar("Sin usuario de VO no se crea ninguna venta.", "aviso")
-            return
-        super().marcar()
+            return False
+        return True

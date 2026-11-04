@@ -376,12 +376,48 @@ class MainWindow(QMainWindow):
             w = self._crear_widget(m)
             if hasattr(w, "abrir_modulo"):
                 w.abrir_modulo.connect(self.abrir)
+            if hasattr(w, "procesar_todo"):
+                w.procesar_todo.connect(self.procesar_todo)
             self._abiertos[key] = w
             self._zona.addWidget(w)
         w = self._abiertos[key]
         self._zona.setCurrentWidget(w)
         self._seleccionar_en_menu(key)
         return w
+
+    # --- Procesar todo -------------------------------------------------------
+
+    def pantallas_lote(self) -> list:
+        """Las pantallas de lote de los módulos con pendientes de fondo (se crean
+        si aún no se habían abierto, sin cambiar la vista)."""
+        from vo_tools.ui.lote import PantallaLote
+        pantallas = []
+        for m in self._modulos:
+            if not pendientes.de_modulo(m.key):
+                continue
+            if m.key not in self._abiertos:
+                w = self._crear_widget(m)
+                self._abiertos[m.key] = w
+                self._zona.addWidget(w)
+            w = self._abiertos[m.key]
+            encontradas = [w] if isinstance(w, PantallaLote) else []
+            pantallas += encontradas + [p for p in w.findChildren(PantallaLote)
+                                        if p.FUENTE and p not in encontradas]
+        return [p for p in pantallas if p.FUENTE]
+
+    def procesar_todo(self) -> None:
+        if pendientes.resumen().ocupado():
+            avisar(self, "Procesar todo", "Espera a que acabe la consulta de pendientes.")
+            return
+        from vo_tools.procesar_todo import ProcesarTodo
+        self._procesador = ProcesarTodo(self, self.pantallas_lote())
+        self._procesador.acabado.connect(self._al_procesar_todo)
+        self._procesador.empezar()
+
+    def _al_procesar_todo(self, resumen: list) -> None:
+        texto = "\n".join(f"· {etiqueta}: {detalle}" for etiqueta, detalle in resumen)
+        avisar(self, "Procesar todo", "Terminado.\n\n" + texto)
+        self._procesador = None
 
     def _seleccionar_en_menu(self, key: str) -> None:
         for i in range(self.menu.count()):

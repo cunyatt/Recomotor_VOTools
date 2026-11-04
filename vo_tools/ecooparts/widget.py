@@ -72,6 +72,9 @@ class EcoopartsEnviosWidget(PantallaLote):
                  if c.mode == "rotura_parcial" else "")
         return f"{c.codigo_pedido}  {c.transportista}  {c.tracking}{extra}"
 
+    def lote_delicado(self, nombre_lote: str) -> bool:
+        return nombre_lote == "ROTURAS TOTALES"  # irreversible
+
     def aviso_confirmacion(self, nombre_lote: str) -> str:
         if nombre_lote == "ROTURAS TOTALES":
             return ("⚠ IRREVERSIBLE: se cancelan las piezas en Ecooparts y el pedido "

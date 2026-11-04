@@ -26,6 +26,7 @@ def _tono(estado: pendientes.Estado) -> str:
 
 class InicioWidget(QWidget):
     abrir_modulo = Signal(str)
+    procesar_todo = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -34,8 +35,11 @@ class InicioWidget(QWidget):
         self.btn_actualizar = Button("Actualizar", "secundario", self.actualizar)
         self.btn_actualizar.setToolTip("Vuelve a consultar los pendientes de todas las "
                                        "plataformas (solo lectura).")
+        self.btn_procesar = Button("Procesar todo", "primario", self.procesar_todo.emit)
+        self.btn_procesar.setToolTip("Procesa los pendientes de todas las plataformas: un "
+                                     "resumen para confirmar y, aparte, los lotes delicados.")
         lay.addWidget(cabecera_modulo("Inicio", "Facturas y envíos de los marketplaces",
-                                      acciones=(self.btn_actualizar,)))
+                                      acciones=(self.btn_actualizar, self.btn_procesar)))
 
         rejilla_w = QWidget(objectName="Fondo")
         rejilla = QGridLayout(rejilla_w)
@@ -90,3 +94,4 @@ class InicioWidget(QWidget):
         else:
             badge.setToolTip(f"Consultado a las {estado.hora:%H:%M}" if estado.hora else "")
         self.btn_actualizar.setEnabled(not r.ocupado())
+        self.btn_procesar.setEnabled(not r.ocupado())

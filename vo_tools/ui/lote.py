@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Sequence
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -68,6 +68,9 @@ _MAX_LISTA_CONFIRMACION = 15
 
 
 class PantallaLote(QWidget):
+    # Fin de un procesado (bien o mal): lo usa «Procesar todo» del Inicio.
+    terminado = Signal()
+
     # --- Lo que define cada plataforma -------------------------------------
     TITULO = ""
     SUBTITULO = ""
@@ -146,6 +149,9 @@ class PantallaLote(QWidget):
         self.clasifs: list = []
         self.resultados: dict[str, Any] = {}
         self._ocupado = False
+        self._procesando = False
+        self._silencioso = False
+        self.ultimo_resumen = ""
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -280,10 +286,49 @@ class PantallaLote(QWidget):
             return r is None or r.estado == ESTADO_OMITIDO
         return [c for c in self.clasifs if self.es_procesable(c) and libre(c)]
 
+    # --- «Procesar todo» del Inicio -----------------------------------------
+
+    def lote_delicado(self, nombre_lote: str) -> bool:
+        """Lotes que «Procesar todo» vuelve a confirmar uno a uno (irreversibles
+        o que avisan a la plataforma)."""
+        return False
+
+    def preparar_proceso(self) -> bool:
+        """Último paso antes de escribir (p.ej. elegir usuario). False = no seguir."""
+        return True
+
+    def etiqueta_fuente(self) -> str:
+        nombre = pendientes.buscar(self.FUENTE).nombre if self.FUENTE else ""
+        return f"{self.TITULO} — {nombre}" if nombre else self.TITULO
+
+    def lotes_pendientes(self) -> list[tuple[str, list]]:
+        if self._ocupado:
+            return []
+        return [(n, lote) for n, lote in self.lotes(self.pendientes_de_procesar()) if lote]
+
+    def procesar_lotes(self, lotes: Sequence[tuple[str, list]], *, simulacion: bool = False,
+                       silencioso: bool = False) -> bool:
+        """Lanza el procesado de lotes YA confirmados. ``silencioso``: sin el
+        aviso final (lo resume «Procesar todo»). Al acabar emite ``terminado``."""
+        elegidos = [c for _, lote in lotes for c in lote]
+        if self._ocupado or not elegidos:
+            return False
+        self._silencioso = silencioso
+        self._procesando = True
+        self.ultimo_resumen = ""
+        self._set_ocupado(True, "Procesando…")
+        run_in_thread(self.fn_procesar(), elegidos,
+                      confirmado=True, dry_run=simulacion,
+                      on_ok=self._al_procesar, on_error=self._al_fallar,
+                      on_progreso=self.cargando.set_texto)
+        return True
+
     def marcar(self) -> None:
         if self._ocupado:
             return
         simulacion = self.chk_simulacion.isChecked()
+        if not simulacion and not self.preparar_proceso():
+            return
         elegidos: list = []
         for nombre, lote in self.lotes(self.pendientes_de_procesar()):
             if not lote:
@@ -302,11 +347,7 @@ class PantallaLote(QWidget):
         if not elegidos:
             self.info.mostrar("No se ha procesado nada.", "info")
             return
-        self._set_ocupado(True, "Procesando…")
-        run_in_thread(self.fn_procesar(), elegidos,
-                      confirmado=True, dry_run=simulacion,
-                      on_ok=self._al_procesar, on_error=self._al_fallar,
-                      on_progreso=self.cargando.set_texto)
+        self.procesar_lotes([("", elegidos)], simulacion=simulacion)
 
     def _al_procesar(self, resultados: list) -> None:
         self._set_ocupado(False)
@@ -324,7 +365,16 @@ class PantallaLote(QWidget):
             texto += f" {omitidos} sin procesar (lote detenido): se pueden reintentar."
         tono = "ok" if not (mal or omitidos) else "aviso"
         self.info.mostrar(texto, tono)
-        avisar(self, self.TITULO, texto, tono)
+        self.ultimo_resumen = texto
+        if not self._silencioso:
+            avisar(self, self.TITULO, texto, tono)
+        self._fin_procesado()
+
+    def _fin_procesado(self) -> None:
+        if self._procesando:
+            self._procesando = False
+            self._silencioso = False
+            self.terminado.emit()
 
     # --- Presupuesto de VO (solo lectura, en segundo plano) -------------------
 
@@ -403,7 +453,11 @@ class PantallaLote(QWidget):
         else:
             self.error.set_texto(texto)
             self.pila.setCurrentWidget(self.error)
-        avisar(self, self.TITULO, texto, "error")
+        if self._procesando:
+            self.ultimo_resumen = f"Error: {texto}"
+        if not self._silencioso:
+            avisar(self, self.TITULO, texto, "error")
+        self._fin_procesado()
 
     def _set_ocupado(self, ocupado: bool, texto: str = "") -> None:
         self._ocupado = ocupado
