@@ -383,3 +383,22 @@ def descargar_pedido(sesion: vc.SesionVO, cli: httpx.Client, pedido_id: int) -> 
 
 def eliminar_pedido(sesion: vc.SesionVO, cli: httpx.Client, pedido_id: int) -> dict:
     return _cambiar_estado(sesion, cli, pedido_id, ESTADO_CANCELADO, False)
+
+
+# --- Cancelación pedida por la plataforma (captura real 04/11/2026, RF 5054436,
+# pedido 72424 en «Pendiente de descarga»):
+#   «Cancelar pedido»  PUT {"estado_id": 7, "isForDelete": null}
+#       -> "Pedido pendiente de cancelación correctamente!"
+#   «Eliminar pedido» (pestaña Pendiente de cancelación)
+#       PUT {"estado_id": 6, "isForDelete": true} -> "Pedido rechazado correctamente!"
+
+ESTADO_PENDIENTE_CANCELACION = 7
+
+
+def cancelar_pedido(sesion: vc.SesionVO, cli: httpx.Client, pedido_id: int) -> dict:
+    return _cambiar_estado(sesion, cli, pedido_id, ESTADO_PENDIENTE_CANCELACION, None)
+
+
+def eliminar_pendiente_cancelacion(sesion: vc.SesionVO, cli: httpx.Client,
+                                   pedido_id: int) -> dict:
+    return _cambiar_estado(sesion, cli, pedido_id, ESTADO_CANCELADO, True)

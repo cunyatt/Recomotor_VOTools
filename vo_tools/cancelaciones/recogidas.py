@@ -76,14 +76,7 @@ def modo_por_estado(estado_id: int) -> str:
 def _piezas(sesion, cli, c: cx.CorreoCancelacion) -> list[erp.PiezaErp]:
     """Piezas de la venta de VO, con su ubicación del ERP (para el almacén)."""
     ventas = cancel._ventas(sesion, cli, c)
-    if len(ventas) != 1:
-        return []
-    salida = []
-    for p in ventas[0].get("piezas") or []:
-        idp = str(p.get("id_referencia_plataforma") or "")
-        pieza = erp.buscar_por_id(sesion, cli, idp) if idp else None
-        salida.append(pieza or erp.PiezaErp(0, idp, 0, "", str(p.get("nombre") or "")))
-    return salida
+    return cancel.piezas_erp(sesion, cli, ventas[0]) if len(ventas) == 1 else []
 
 
 def _clasificar_uno(sesion, cli, c: cx.CorreoCancelacion) -> ClasifRecogida:
@@ -167,6 +160,12 @@ def procesar_recogidas(elegidos, *, confirmado: bool, dry_run: bool,
             _avisar(progreso, f"B-Parts {c.correo.pedido} ({i}/{len(elegidos)})…")
             hecho: list[str] = []
             try:
+                if cancel.ya_contestado(sg, cli, c.correo):
+                    # Contestado antes (a mano o en otra vuelta): no se repite nada.
+                    sg.marcar_leido(cli, c.correo.gmail_id)
+                    resultados.append(Resultado(
+                        c.clave, ESTADO_OK, "Ya estaba contestado: solo marcado como leído"))
+                    continue
                 if c.mode == MODO_PREPARAR:
                     tg.enviar_mensaje(cli, *telegram, texto_telegram(c))
                     hecho.append("avisado el almacén")

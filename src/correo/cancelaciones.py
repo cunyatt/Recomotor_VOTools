@@ -78,6 +78,7 @@ class CorreoCancelacion:
     es_consulta_recogida: bool = False   # B-Parts: «¿está listo para ser recogido?»
     gmail_id: str = ""
     thread_id: str = ""
+    fecha_interna: int = 0        # internalDate de Gmail (ms): para ver si ya contestamos
     message_id: str = ""          # cabecera Message-ID (para responder en el hilo)
     referencias: str = ""
     responder_a: str = ""
@@ -191,6 +192,34 @@ def respuesta(original: CorreoCancelacion, texto: str, firma_html: str = "") -> 
     if original.message_id:
         msg["In-Reply-To"] = original.message_id
         msg["References"] = " ".join(x for x in (original.referencias, original.message_id) if x)
+    msg.set_content(texto)
+    html = "<br>".join(_escapar(linea) for linea in texto.split("\n"))
+    if firma_html:
+        html += "<br><br>" + firma_html
+    msg.add_alternative(f'<div dir="ltr">{html}</div>', subtype="html")
+    return msg
+
+
+# --- Ovoko / RF: el pedido ya se lo llevó la agencia (decisión del usuario 04/11/2026) ---
+# A estas plataformas no se les contesta en el hilo (sus correos son
+# automáticos): se les escribe un correo nuevo a su dirección de contacto.
+CONTACTO = {OVOKO: "help@rrr.lt", RF: "transporte@recambiofacil.com"}
+
+
+def asunto_informacion(pedido: str) -> str:
+    return f"Información sobre el pedido {pedido}"
+
+
+def texto_informacion_recogido(pedido: str) -> str:
+    return (f"Buenos días,\n\nNo es posible cancelar el pedido {pedido} porque la agencia de "
+            f"transporte ya lo ha recogido de nuestras instalaciones.\n\nUn saludo")
+
+
+def mensaje_nuevo(destino: str, asunto: str, texto: str, firma_html: str = "") -> EmailMessage:
+    msg = EmailMessage()
+    msg["From"] = NUESTRA_CUENTA
+    msg["To"] = destino
+    msg["Subject"] = asunto
     msg.set_content(texto)
     html = "<br>".join(_escapar(linea) for linea in texto.split("\n"))
     if firma_html:

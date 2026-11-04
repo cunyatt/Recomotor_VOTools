@@ -16,13 +16,12 @@ from vo_tools.ui.pestanas import PantallaPestanas
 from vo_tools.workers import run_in_thread
 
 _ACCION = {
-    service.MODO_CANCELAR: ("Cancelar", "ok",
-                            "Confirmar cancelación en Almacén y avisar por Telegram."),
-    service.MODO_PENDIENTE_DESCARGA: ("Pendiente de descarga", "aviso",
-                                      "Cancelar en Almacén y luego eliminar el pedido."),
+    service.MODO_CANCELAR: ("Cancelar", "ok", ""),
+    service.MODO_PENDIENTE_DESCARGA: ("Pendiente de descarga", "aviso", ""),
+    service.MODO_EN_CANCELACION: ("En cancelación", "neutro", ""),
     service.MODO_YA_RECOGIDO: ("Ya recogido", "error",
                                "No se puede anular: ya ha salido de nuestras instalaciones."),
-    service.MODO_YA_CANCELADO: ("Ya cancelado", "neutro", "Ya está cancelado en Almacén."),
+    service.MODO_YA_CANCELADO: ("Ya cancelado", "neutro", ""),
     service.MODO_REVISAR: ("Revisar", "aviso", ""),
     service.MODO_FALLO: ("Fallo", "error", ""),
 }
@@ -38,7 +37,8 @@ class CancelacionesWidget(PantallaLote):
     TEXTO_SIMULACION = "Simulación (no escribe nada)"
     TEXTO_VACIO = "Pulsa «Consultar correos» para ver los pedidos cancelados."
     TEXTO_SIN_PENDIENTES = "No hay correos de cancelación sin leer."
-    PIE = "Mostrando {n} cancelación(es) · las acciones se activarán al capturar Almacén y VO"
+    PIE = "Mostrando {n} cancelación(es)"
+    TEXTO_HECHO = "Cancelado"
     COLUMNAS = ("Pedido", "Plataforma", "Estado", "Correo", "Pieza", "Almacén", "Detalle")
     ESTADISTICAS = (
         ("Cancelar", lambda c: c.mode == service.MODO_CANCELAR),
@@ -64,6 +64,10 @@ class CancelacionesWidget(PantallaLote):
 
     def fila(self, c: ClasifCancelacion) -> tuple[list[str], str, str]:
         estado, tono, detalle = _ACCION.get(c.mode, (c.mode, "neutro", ""))
+        if service.es_procesable(c):
+            detalle = " → ".join(service.pasos(c)) + "."
+        elif c.mode == service.MODO_YA_RECOGIDO:
+            detalle += " Revisar a mano."
         pieza = " · ".join(f"{i} {n}".strip() for i, n in c.piezas) or c.correo.pieza
         if c.correo.motivo:
             detalle = f"Motivo: {c.correo.motivo}. " + detalle
@@ -74,7 +78,12 @@ class CancelacionesWidget(PantallaLote):
                  c.almacen_estado, c.error or c.aviso or detalle], estado, tono)
 
     def linea_confirmacion(self, c: ClasifCancelacion) -> str:
-        return f"{c.correo.nombre_plataforma} {c.correo.pedido}"
+        return (f"{c.correo.nombre_plataforma} {c.correo.pedido}: "
+                + ", ".join(service.pasos(c)))
+
+    def aviso_confirmacion(self, nombre_lote: str) -> str:
+        return ("Cancela en Almacén y anula las ventas en VO (devolución total). "
+                "No se puede deshacer desde aquí.")
 
     # --- Conectar Gmail (primera vez en cada PC) ----------------------------
     def crear_opciones(self, fila: QHBoxLayout) -> None:
