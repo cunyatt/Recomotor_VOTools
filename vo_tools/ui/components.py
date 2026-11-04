@@ -213,6 +213,9 @@ class DataTable(QTableWidget):
         cab = self.horizontalHeader()
         cab.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         cab.setStretchLastSection(True)
+        # Títulos a la izquierda, como el texto de las celdas: centrados parecían
+        # desplazados respecto a su columna.
+        cab.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         # Sin orden inicial: las filas salen como llegan hasta que se pulsa una cabecera.
         cab.setSortIndicator(-1, Qt.SortOrder.AscendingOrder)
         self._columna_tono = columna_tono

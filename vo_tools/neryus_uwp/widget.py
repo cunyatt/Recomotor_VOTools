@@ -18,6 +18,16 @@ _ESTADO_CLASIF = {
 }
 
 
+def estado_almacen(c: ClasifPro) -> str:
+    """Solo el estado de Almacén («Asignado», «Completado»…). Sin estado
+    (fallo de red, plataforma o transportista desconocidos) se enseña el motivo."""
+    if c.estado_almacen:
+        return c.estado_almacen.strip().capitalize()
+    if c.mode == "fallo":
+        return "Error"
+    return c.aviso
+
+
 class NeryusUwpWidget(PantallaLote):
     TITULO = "Neryus / UWP"
     SUBTITULO = "Pedidos de PRO pendientes de embalado, comprobados contra Almacén."
@@ -25,7 +35,9 @@ class NeryusUwpWidget(PantallaLote):
     TEXTO_VACIO = "Pulsa «Consultar pendientes» para ver los pedidos de PRO."
     TEXTO_SIN_PENDIENTES = "No hay ningún pedido pendiente de embalado en PRO."
     PIE = "Mostrando {n} pedido(s) pendientes de embalado"
-    COLUMNAS = ("PID", "Plataforma", "Estado", "Transportista", "Seguimiento", "Detalle")
+    # La última columna recibe también el detalle al procesar (PantallaLote).
+    COLUMNAS = ("PID", "Plataforma", "Estado", "Transportista", "Seguimiento",
+                "Estado almacén")
     ESTADISTICAS = (
         ("Listos Neryus", lambda c: c.mode == "neryus"),
         ("Listos UWP", lambda c: c.mode == "uwp"),
@@ -52,7 +64,7 @@ class NeryusUwpWidget(PantallaLote):
     def fila(self, c: ClasifPro) -> tuple[list[str], str, str]:
         estado, tono = _ESTADO_CLASIF.get(c.mode, (c.mode, "neutro"))
         return ([c.pid, c.plataforma, "", c.transportista_nombre or "", c.tracking,
-                 c.aviso or c.error], estado, tono)
+                 estado_almacen(c)], estado, tono)
 
     def lotes(self, pendientes: list) -> list[tuple[str, list]]:
         return [("NERYUS", [c for c in pendientes if c.mode == "neryus"]),

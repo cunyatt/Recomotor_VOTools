@@ -146,5 +146,45 @@ def test_plataformas_con_columna_presupuesto(qapp):
                   NeryusUwpWidget, OvokoWidget):
         w = clase()
         cabeceras = [w.tabla.horizontalHeaderItem(i).text() for i in range(w.tabla.columnCount())]
-        assert cabeceras[-2:] == ["Presupuesto VO", "Detalle"], clase.__name__
+        ultima = "Estado almacén" if clase is NeryusUwpWidget else "Detalle"
+        assert cabeceras[-2:] == ["Presupuesto VO", ultima], clase.__name__
         assert cabeceras.count("Presupuesto VO") == 1, clase.__name__
+
+
+def test_neryus_ensena_solo_el_estado_de_almacen(qapp):
+    from vo_tools.neryus_uwp.models import ClasifPro
+    from vo_tools.neryus_uwp.widget import NeryusUwpWidget, estado_almacen
+    w = NeryusUwpWidget()
+    c = ClasifPro("295796", "Neryus", mode="avisar",
+                  aviso="encara no RECOGIDO (estat: ASIGNADO)", estado_almacen="ASIGNADO")
+    assert w.fila(c)[0][-1] == "Asignado"
+    assert estado_almacen(ClasifPro("1", "Neryus", mode="fallo", error="Almacén: 500")) == "Error"
+    assert estado_almacen(ClasifPro("1", "UWP", mode="avisar", aviso="transportista X")) == "transportista X"
+
+
+def test_cabeceras_alineadas_a_la_izquierda(qapp):
+    from vo_tools.ui.components import DataTable
+    from vo_tools.ui.lote import Qt
+    t = DataTable(["A", "B"])
+    assert t.horizontalHeader().defaultAlignment() & Qt.AlignmentFlag.AlignLeft
+
+
+def test_opisto_copia_el_pedido_al_pulsarlo(pantalla_lote, monkeypatch):
+    import src.marketplaces.opisto.client as oc
+    from vo_tools.opisto import widget as ow
+    from vo_tools.ui import lote as lote_ui
+    campos = {f: "" for f in oc.PedidoLigero.__dataclass_fields__}
+    p = oc.PedidoLigero(**{**campos, "id": "32666335", "cliente": "ICD", "total": "1"})
+    monkeypatch.setattr(ow.service, "clasificar_facturas", lambda **kw: [p])
+    copiado = []
+
+    class Portapapeles:
+        def setText(self, texto):
+            copiado.append(texto)
+
+    monkeypatch.setattr(lote_ui.QGuiApplication, "clipboard", staticmethod(lambda: Portapapeles()))
+    w = pantalla_lote(ow.OpistoFacturasWidget)
+    w.consultar()
+    w._al_pulsar_celda(0, w.COL_DESTACADA)
+    assert copiado == ["32666335"]
+    assert "copiado" in w.info.texto()
