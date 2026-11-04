@@ -1,0 +1,100 @@
+"""Pantalla «Cancelaciones»: correos de pedidos cancelados de Ovoko y B-Parts
+con su venta de VO y su estado en Almacén. Fase 1: solo consulta."""
+
+from __future__ import annotations
+
+from PySide6.QtWidgets import QHBoxLayout
+
+from src.correo import gmail
+from vo_tools import formato
+from vo_tools.cancelaciones import service
+from vo_tools.cancelaciones.service import ClasifCancelacion
+from vo_tools.errores import describir_error
+from vo_tools.ui.components import Button
+from vo_tools.ui.lote import PantallaLote
+from vo_tools.workers import run_in_thread
+
+_ACCION = {
+    service.MODO_CANCELAR: ("Cancelar", "ok",
+                            "Confirmar cancelación en Almacén y avisar por Telegram."),
+    service.MODO_PENDIENTE_DESCARGA: ("Pendiente de descarga", "aviso",
+                                      "Cancelar en Almacén y luego eliminar el pedido."),
+    service.MODO_YA_RECOGIDO: ("Ya recogido", "error",
+                               "No se puede anular: ya ha salido de nuestras instalaciones."),
+    service.MODO_YA_CANCELADO: ("Ya cancelado", "neutro", "Ya está cancelado en Almacén."),
+    service.MODO_REVISAR: ("Revisar", "aviso", ""),
+    service.MODO_FALLO: ("Fallo", "error", ""),
+}
+
+
+class CancelacionesWidget(PantallaLote):
+    TITULO = "Cancelaciones"
+    SUBTITULO = ("Correos sin leer de pedidos cancelados (Ovoko y B-Parts) con su venta en VO "
+                 "y su estado en Almacén.")
+    TEXTO_CONSULTAR = "Consultar correos"
+    TEXTO_PROCESAR = "Procesar cancelaciones"
+    TEXTO_SIMULACION = "Simulación (no escribe nada)"
+    TEXTO_VACIO = "Pulsa «Consultar correos» para ver los pedidos cancelados."
+    TEXTO_SIN_PENDIENTES = "No hay correos de cancelación sin leer."
+    PIE = "Mostrando {n} cancelación(es) · las acciones se activarán al capturar Almacén y VO"
+    COLUMNAS = ("Pedido", "Plataforma", "Estado", "Correo", "Pieza", "Almacén", "Detalle")
+    ESTADISTICAS = (
+        ("Cancelar", lambda c: c.mode == service.MODO_CANCELAR),
+        ("Pendiente de descarga", lambda c: c.mode == service.MODO_PENDIENTE_DESCARGA),
+        ("Ya recogidos", lambda c: c.mode == service.MODO_YA_RECOGIDO),
+        ("Revisar / fallos", lambda c: c.mode in (service.MODO_REVISAR, service.MODO_FALLO)),
+    )
+
+    def fn_clasificar(self):
+        return service.clasificar_cancelaciones
+
+    def fn_procesar(self):
+        return service.procesar_cancelaciones
+
+    def clave(self, c: ClasifCancelacion) -> str:
+        return c.clave
+
+    def es_procesable(self, c: ClasifCancelacion) -> bool:
+        return service.es_procesable(c)
+
+    def codigo_vo(self, c: ClasifCancelacion) -> str:
+        return c.correo.pedido
+
+    def fila(self, c: ClasifCancelacion) -> tuple[list[str], str, str]:
+        estado, tono, detalle = _ACCION.get(c.mode, (c.mode, "neutro", ""))
+        pieza = " · ".join(f"{i} {n}".strip() for i, n in c.piezas) or c.correo.pieza
+        if c.venta_cancelada:
+            detalle = f"La venta {c.venta} ya tiene devolución en VO. " + detalle
+        return ([c.correo.pedido or "—", c.correo.nombre_plataforma, "",
+                 formato.fecha(c.correo.fecha) if c.correo.fecha else "", pieza,
+                 c.almacen_estado, c.error or c.aviso or detalle], estado, tono)
+
+    def linea_confirmacion(self, c: ClasifCancelacion) -> str:
+        return f"{c.correo.nombre_plataforma} {c.correo.pedido}"
+
+    # --- Conectar Gmail (primera vez en cada PC) ----------------------------
+    def crear_opciones(self, fila: QHBoxLayout) -> None:
+        self.btn_gmail = Button("Conectar Gmail", "secundario", self.conectar_gmail)
+        self.btn_gmail.setToolTip(f"Entrar en Google con {gmail.CUENTA} (solo la primera vez).")
+        fila.addWidget(self.btn_gmail)
+        self._pintar_gmail()
+
+    def _pintar_gmail(self) -> None:
+        conectado = gmail.autorizado()
+        self.btn_gmail.setText("Gmail conectado" if conectado else "Conectar Gmail")
+
+    def conectar_gmail(self) -> None:
+        self.btn_gmail.setEnabled(False)
+        self.info.mostrar(f"Se ha abierto el navegador: entra con {gmail.CUENTA} y acepta.",
+                          "info")
+        run_in_thread(gmail.autorizar, on_ok=self._gmail_ok, on_error=self._gmail_error)
+
+    def _gmail_ok(self, correo: str) -> None:
+        self.btn_gmail.setEnabled(True)
+        self._pintar_gmail()
+        self.info.mostrar(f"Gmail conectado con {correo}.", "ok")
+
+    def _gmail_error(self, exc: BaseException) -> None:
+        self.btn_gmail.setEnabled(True)
+        self._pintar_gmail()
+        self.info.mostrar(describir_error(exc), "error")

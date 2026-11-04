@@ -13,6 +13,7 @@ import src.marketplaces.ovoko.client as ovoko
 import src.marketplaces.pro.client as pro
 import src.marketplaces.ricambipro.client as rp
 import src.mensajeria.telegram as tg
+from src.correo import gmail
 
 _SIN_CREDENCIALES: tuple[tuple[type[BaseException], str], ...] = (
     (vc.SinCredencialesVOError, "set_Credenciales_VO.bat"),
@@ -37,6 +38,13 @@ def describir_error(exc: BaseException) -> str:
     if isinstance(exc, tg.SinCredencialesTelegramError):
         return f"{exc}\n\nPonlos en tu avatar → «Contraseñas…» → Telegram (almacén)."
     if isinstance(exc, tg.TelegramError):
+        return str(exc)
+    if isinstance(exc, gmail.SinClienteGmailError):
+        return (f"{exc}\n\nPon el ID y el secreto del cliente OAuth («Aplicación de "
+                f"escritorio») en tu avatar → «Contraseñas…» → Gmail.")
+    if isinstance(exc, gmail.GmailSinAutorizarError):
+        return f"{exc}\n\nPulsa «Conectar Gmail» y entra con {gmail.CUENTA}."
+    if isinstance(exc, gmail.GmailError):
         return str(exc)
     bat = bat_credenciales(exc)
     if bat:

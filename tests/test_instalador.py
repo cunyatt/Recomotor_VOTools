@@ -90,9 +90,11 @@ def test_las_compartidas_son_las_de_los_clientes():
     import src.marketplaces.pro.client as pro
     import src.marketplaces.ricambipro.client as rp
     import src.mensajeria.telegram as tg
+    from src.correo import gmail
     from vo_tools import actualizador
     nombres = {m._cred_path().name for m in (ec, fc, oc, ov, pro, rp)}
-    assert nombres | {actualizador.FICHERO_TOKEN, tg.FICHERO} == set(cb.FICHEROS_COMPARTIDOS)
+    assert nombres | {actualizador.FICHERO_TOKEN, tg.FICHERO,
+                       gmail.FICHERO_CLIENTE} == set(cb.FICHEROS_COMPARTIDOS)
     assert vc._cred_path().name not in cb.FICHEROS_COMPARTIDOS
 
 
