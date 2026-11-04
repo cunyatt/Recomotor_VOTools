@@ -64,6 +64,12 @@ CUENTAS: tuple[Cuenta, ...] = (
            ayuda="El código que va en la dirección de PRO después de /id/."),
     Cuenta("ovoko", "Ovoko", "cred_ovoko.json",
            (_USUARIO, _CONTRASENA, Campo("user_token", "User token", secreto=True))),
+    Cuenta("gmail", "Gmail (Google Cloud)", "cred_gmail_cliente.json",
+           (Campo("client_id", "ID de cliente OAuth"),
+            Campo("client_secret", "Secreto del cliente", secreto=True)),
+           sesiones=("cred_gmail_token.json",),
+           ayuda="Cliente OAuth «Aplicación de escritorio» del proyecto de Google Cloud. "
+                 "Después, en «Cancelaciones», pulsa «Conectar Gmail»."),
     Cuenta("telegram", "Telegram (almacén)", "cred_telegram.json",
            (Campo("bot_token", "Token del bot", secreto=True),
             Campo("chat_id", "ID del grupo del almacén")),
