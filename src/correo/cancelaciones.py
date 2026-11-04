@@ -12,7 +12,13 @@ Muestras reales (tests/fixtures/correo_*.eml, 09/10 y 03/11/2026):
   (regla del usuario 04/11/2026). Se contesta en el mismo hilo, con copia a
   los demás destinatarios de Recomotor (comercial@).
 
-El número es el ``codigo_pedido`` de la venta en VO y del pedido en Almacén.
+- RecambioFácil, etiqueta «Pedidos Recambio Facil/Anul·lacions Pedidos»: de
+  ``automat@recambiofacil.com``, asunto «<CLIENTE> ha solicitado anular un
+  Pedido - 5040651», cuerpo con el motivo y una tabla «ud. / Referencia /
+  <id pieza> - <NOMBRE>» (una fila por pieza). Todo correo es anulación.
+
+El número es el ``codigo_pedido`` de la venta en VO y del pedido en Almacén
+(comprobado con RF 5040651 → VO-2630595, plataforma 3).
 """
 
 from __future__ import annotations
@@ -30,13 +36,19 @@ from bs4 import BeautifulSoup
 
 OVOKO = "ovoko"
 BPARTS = "bparts"
-NOMBRES = {OVOKO: "Ovoko", BPARTS: "B-Parts"}
-ETIQUETAS = {OVOKO: "pedidos-ovoko-cancelacions", BPARTS: "pedidos-b-parts-faq's"}
+RF = "rf"
+NOMBRES = {OVOKO: "Ovoko", BPARTS: "B-Parts", RF: "RecambioFácil"}
+ETIQUETAS = {OVOKO: "pedidos-ovoko-cancelacions", BPARTS: "pedidos-b-parts-faq's",
+             RF: "pedidos-recambio-facil-anul·lacions-pedidos"}
 NUESTRA_CUENTA = "ventaonline@recomotor.com"
 
 _RE_OVOKO_ASUNTO = re.compile(r"Pedido cancelado ID\s*(\d+)", re.I)
 _RE_OVOKO_CUERPO = re.compile(r"#\s*(\d{5,})")
 _RE_BPARTS_ASUNTO = re.compile(r"^(?:\s*(?:re|rv|fwd?)\s*:\s*)*#\s*(\d+)\s*(.*)$", re.I)
+_RE_RF_ASUNTO = re.compile(r"anular un Pedido\s*-\s*(\d+)", re.I)
+_RE_RF_CUERPO = re.compile(r"siguiente pedido\s+(\d+)", re.I)
+_RE_RF_MOTIVO = re.compile(r"por el siguiente motivo:\s*(.+?)\s*PEDIDO ANULADO", re.I | re.S)
+_RE_RF_PIEZA = re.compile(r"^\s*(\S+)\s*-\s*(.+)$")
 
 TEXTO_CANCELADO = ("Buenos días,\n\nPedido cancelado, en breve subimos la nota de crédito "
                    "a la plataforma.\n\nUn saludo")
@@ -52,6 +64,8 @@ class CorreoCancelacion:
     fecha: datetime | None
     remitente: str
     pieza: str = ""
+    motivo: str = ""
+    piezas_rf: list[tuple[str, str]] = field(default_factory=list)  # (id pieza, nombre)
     es_cancelacion: bool = True
     gmail_id: str = ""
     thread_id: str = ""
@@ -124,7 +138,24 @@ def analizar(plataforma: str, raw: bytes, *, gmail_id: str = "",
         m = _RE_BPARTS_ASUNTO.match(asunto)
         if m:
             c.pedido, c.pieza = m.group(1), m.group(2).strip()
+        else:  # también llega como «B-Parts - Order #3391509» (real, 04/11/2026)
+            m = _RE_OVOKO_CUERPO.search(asunto)
+            c.pedido = m.group(1) if m else ""
         c.es_cancelacion = menciona_cancelacion(_texto(msg))
+    elif plataforma == RF:
+        html = BeautifulSoup(_html(msg), "html.parser")
+        texto = " ".join(html.get_text(" ").split()) or " ".join(_texto(msg).split())
+        m = _RE_RF_ASUNTO.search(asunto) or _RE_RF_CUERPO.search(texto)
+        c.pedido = m.group(1) if m else ""
+        m = _RE_RF_MOTIVO.search(texto)
+        c.motivo = m.group(1).strip() if m else ""
+        for tr in html.find_all("tr"):
+            tds = [td.get_text(" ", strip=True) for td in tr.find_all("td", recursive=False)]
+            if len(tds) == 3 and tds[0].isdigit():
+                m = _RE_RF_PIEZA.match(tds[2])
+                if m:
+                    c.piezas_rf.append((m.group(1), m.group(2).strip()))
+        c.pieza = " · ".join(n for _, n in c.piezas_rf)
     else:
         raise ValueError(f"Plataforma desconocida: {plataforma}")
     if remitente == NUESTRA_CUENTA:  # nuestra propia respuesta dentro de la etiqueta

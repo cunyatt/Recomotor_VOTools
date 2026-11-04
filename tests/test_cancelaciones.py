@@ -44,6 +44,23 @@ def test_bparts_sin_cancelacion_en_el_cuerpo_y_respuesta_propia_no_cuentan():
     assert propia.pedido == "3480216" and not propia.es_cancelacion
 
 
+def test_bparts_asunto_order():
+    raw = _raw("correo_bparts_cancelacion.eml").replace(
+        b"Subject: #3480216 Piloto trasero izquierdo - KIA PRO CEE'D (JD)",
+        b"Subject: B-Parts - Order #3391509")
+    c = cx.analizar(cx.BPARTS, raw)
+    assert (c.pedido, c.pieza, c.es_cancelacion) == ("3391509", "", True)
+
+
+def test_rf_pedido_motivo_y_piezas():
+    c = cx.analizar(cx.RF, _raw("correo_rf_anulacion.eml"))
+    assert c.pedido == "5035416" and c.es_cancelacion
+    assert c.motivo == "Ya no quiero el artículo."
+    assert c.piezas_rf == [("561686", "BRAZO LIMPIA DELANTERO DERECHO"),
+                           ("442758", "BRAZO LIMPIA DELANTERO IZQUIERDO")]
+    assert gmail.normalizar_etiqueta("Pedidos Recambio Facil/Anul·lacions Pedidos") ==         gmail.normalizar_etiqueta("label:" + cx.ETIQUETAS[cx.RF])
+
+
 def test_menciona_cancelacion_sin_acentos():
     assert cx.menciona_cancelacion("Solicitó la CANCELACIÓN")
     assert cx.menciona_cancelacion("cancelacion del pedido")
@@ -94,9 +111,11 @@ def _gmail_falso(mensajes: dict[str, bytes], vistos: list):
         if ruta == "/labels":
             return httpx.Response(200, json={"labels": [
                 {"id": "LO", "name": "pedidos-ovoko-cancelacions"},
-                {"id": "LB", "name": "pedidos-b-parts-faq's"}]})
+                {"id": "LB", "name": "pedidos-b-parts-faq's"},
+                {"id": "LR", "name": "Pedidos Recambio Facil/Anul·lacions Pedidos"}]})
         if ruta == "/messages":
-            ids = {"LO": ["o1"], "LB": ["b1", "b2"]}[req.url.params.get_list("labelIds")[0]]
+            ids = {"LO": ["o1"], "LB": ["b1", "b2"],
+                   "LR": ["r1"]}[req.url.params.get_list("labelIds")[0]]
             return httpx.Response(200, json={"messages": [{"id": i, "threadId": "t" + i}
                                                           for i in ids]})
         if ruta.startswith("/messages/") and req.method == "GET":
@@ -116,14 +135,16 @@ def test_leer_correos_solo_no_leidos_y_solo_cancelaciones():
     vistos = []
     mensajes = {"o1": _raw("correo_ovoko_cancelado.eml"),
                 "b1": _raw("correo_bparts_cancelacion.eml"),
-                "b2": _raw("correo_bparts_respuesta.eml")}
+                "b2": _raw("correo_bparts_respuesta.eml"),
+                "r1": _raw("correo_rf_anulacion.eml")}
     sg = gmail.SesionGmail(gmail.ClienteOAuth("id", "secreto"), "refresh")
     with httpx.Client(transport=httpx.MockTransport(_gmail_falso(mensajes, vistos))) as cli:
         correos = service.leer_correos(sg, cli)
         sg.marcar_leido(cli, "b1")
         sg.enviar(cli, cx.respuesta(correos[1], cx.TEXTO_CANCELADO), thread_id="tb1")
     assert [(c.plataforma, c.pedido, c.gmail_id, c.thread_id) for c in correos] == [
-        ("ovoko", "9801938", "o1", "to1"), ("bparts", "3480216", "b1", "tb1")]
+        ("ovoko", "9801938", "o1", "to1"), ("bparts", "3480216", "b1", "tb1"),
+        ("rf", "5035416", "r1", "tr1")]
     listados = [p for m, r, p in vistos if r.endswith("/messages") and m == "GET"]
     assert all("UNREAD" in json.dumps(p) for p in listados)
     assert ("POST", "/gmail/v1/users/me/messages/b1/modify", {}) in vistos

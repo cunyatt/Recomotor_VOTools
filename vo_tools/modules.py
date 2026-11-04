@@ -104,9 +104,9 @@ MODULOS: tuple[ModuleDef, ...] = (
     ModuleDef("ovoko", "Ovoko", "Reembolsos", "Plataformas", "reembolso",
               "Marketplaces", "Subir las facturas de crédito de los reembolsos pendientes.",
               crear=_crear_ovoko),
-    ModuleDef("cancelaciones", "Cancelaciones", "Ovoko y B-Parts por correo", "Plataformas",
+    ModuleDef("cancelaciones", "Cancelaciones", "Ovoko, B-Parts y RF por correo", "Plataformas",
               "correo", "Marketplaces",
-              "Pedidos cancelados que llegan por correo (Ovoko y B-Parts), con su venta en VO "
+              "Pedidos cancelados que llegan por correo (Ovoko, B-Parts y RecambioFácil), con su venta en VO "
               "y su estado en Almacén.",
               crear=_crear_cancelaciones),
     ModuleDef("consultas_almacen", "Consultas almacén", "Telegram del almacén", "Almacén",

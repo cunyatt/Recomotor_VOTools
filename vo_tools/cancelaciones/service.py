@@ -1,4 +1,4 @@
-"""Pedidos cancelados por correo (Ovoko y B-Parts). Sin interfaz.
+"""Pedidos cancelados por correo (Ovoko, B-Parts y RecambioFácil). Sin interfaz.
 
 Fase 1 (04/11/2026), solo LECTURA: Gmail (correos sin leer de cada
 etiqueta) + VO (venta y pieza del pedido) + Almacén (estado del pedido).
@@ -37,7 +37,7 @@ MODO_YA_CANCELADO = "ya_cancelado"
 MODO_REVISAR = "revisar"
 MODO_FALLO = "fallo"
 
-PLATAFORMA_VO = {cx.OVOKO: 13, cx.BPARTS: 20}
+PLATAFORMA_VO = {cx.OVOKO: 13, cx.BPARTS: 20, cx.RF: 3}
 ESTADO_RECOGIDO = 5
 
 _ESTADO_ALMACEN_MODO = {

@@ -29,7 +29,8 @@ _ACCION = {
 
 class CancelacionesWidget(PantallaLote):
     TITULO = "Cancelaciones"
-    SUBTITULO = ("Correos sin leer de pedidos cancelados (Ovoko y B-Parts) con su venta en VO "
+    SUBTITULO = ("Correos sin leer de pedidos cancelados (Ovoko, B-Parts y RecambioFácil) con "
+                 "su venta en VO "
                  "y su estado en Almacén.")
     TEXTO_CONSULTAR = "Consultar correos"
     TEXTO_PROCESAR = "Procesar cancelaciones"
@@ -63,6 +64,8 @@ class CancelacionesWidget(PantallaLote):
     def fila(self, c: ClasifCancelacion) -> tuple[list[str], str, str]:
         estado, tono, detalle = _ACCION.get(c.mode, (c.mode, "neutro", ""))
         pieza = " · ".join(f"{i} {n}".strip() for i, n in c.piezas) or c.correo.pieza
+        if c.correo.motivo:
+            detalle = f"Motivo: {c.correo.motivo}. " + detalle
         if c.venta_cancelada:
             detalle = f"La venta {c.venta} ya tiene devolución en VO. " + detalle
         return ([c.correo.pedido or "—", c.correo.nombre_plataforma, "",
