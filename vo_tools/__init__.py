@@ -5,5 +5,5 @@ módulo). El núcleo de conexión con cada plataforma sigue en ``src/`` y lo
 comparten esta app y el menú de consola (``menu.py``).
 """
 
-__version__ = "1.6.2"
+__version__ = "1.7.0"
 APP_NOMBRE = "VOTools"

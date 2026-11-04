@@ -74,6 +74,11 @@ def _crear_cancelaciones() -> QWidget:
     return CorreosWidget()
 
 
+def _crear_ebay() -> QWidget:
+    from vo_tools.ebay.widget import EbayWidget
+    return EbayWidget()
+
+
 def _crear_ovoko() -> QWidget:
     from vo_tools.ovoko.widget import OvokoWidget
     return OvokoWidget()
@@ -101,6 +106,9 @@ MODULOS: tuple[ModuleDef, ...] = (
               "Crea en VO las ventas de los pedidos nuevos de Neryus y marca como enviados "
               "los pendientes de PRO.",
               crear=_crear_neryus_uwp),
+    ModuleDef("ebay", "eBay", "Envíos y seguimiento", "Plataformas", "envio", "Marketplaces",
+              "Generar en VO el envío de los pedidos de eBay y subir el seguimiento a eBay.",
+              crear=_crear_ebay),
     ModuleDef("ovoko", "Ovoko", "Reembolsos", "Plataformas", "reembolso",
               "Marketplaces", "Subir las facturas de crédito de los reembolsos pendientes.",
               crear=_crear_ovoko),

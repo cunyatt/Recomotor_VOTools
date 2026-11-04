@@ -327,6 +327,23 @@ def anular_venta(sesion: vc.SesionVO, cli: httpx.Client, venta: dict) -> dict:
     return datos
 
 
+# --- Generar el envío de una venta (captura real 04/11/2026, VO-2631159) --------
+#   POST /envios/regenerar/pendiente {"presupuesto_id": 90137, "servicio_envio_id": 99596}
+#   servicio_envio_id = id de la fila presupuesto.servicios_envio[] (NO el tipo 56)
+#   -> data {numero_seguimiento, codigo_envio}, "Envios de venta generados correctamente."
+# Reserva la recogida real con el transportista.
+
+def generar_envio(sesion: vc.SesionVO, cli: httpx.Client, presupuesto_id: int,
+                  fila_servicio_id: int) -> str:
+    datos = _peticion(sesion, cli, "POST", "/envios/regenerar/pendiente", json={
+        "presupuesto_id": int(presupuesto_id), "servicio_envio_id": int(fila_servicio_id)})
+    seguimiento = str((datos or {}).get("numero_seguimiento") or "").strip()
+    if not seguimiento:
+        raise VOPedidoError(f"VO: el envío del presupuesto {presupuesto_id} no ha devuelto "
+                            "número de seguimiento.")
+    return seguimiento
+
+
 def venta_del_pedido(sesion: vc.SesionVO, cli: httpx.Client, codigo_pedido: str) -> dict | None:
     """La venda amb aquest codi de pedido exacte (o None)."""
     ventas = vc.lista_desde_respuesta(vc.buscar_ventas_por_pedido(sesion, cli, codigo_pedido))

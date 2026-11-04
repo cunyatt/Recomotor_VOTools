@@ -64,6 +64,12 @@ CUENTAS: tuple[Cuenta, ...] = (
            ayuda="El código que va en la dirección de PRO después de /id/."),
     Cuenta("ovoko", "Ovoko", "cred_ovoko.json",
            (_USUARIO, _CONTRASENA, Campo("user_token", "User token", secreto=True))),
+    Cuenta("ebay", "eBay", "cred_ebay.json",
+           (Campo("app_id", "App ID (Client ID)"),
+            Campo("cert_id", "Cert ID (Client Secret)", secreto=True),
+            Campo("refresh_token", "Refresh token", secreto=True)),
+           ayuda="Las mismas del .env de ebay-refresh-token (EBAY_APP_ID, EBAY_CERT_ID, "
+                 "EBAY_REFRESH_TOKEN)."),
     Cuenta("gmail", "Gmail (Google Cloud)", "cred_gmail_cliente.json",
            (Campo("client_id", "ID de cliente OAuth"),
             Campo("client_secret", "Secreto del cliente", secreto=True)),

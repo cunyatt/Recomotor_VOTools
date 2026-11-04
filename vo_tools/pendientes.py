@@ -61,6 +61,8 @@ FUENTES: tuple[Fuente, ...] = (
            "clasificar_pedidos", "pedido_procesable"),
     Fuente("neryus_uwp", "neryus_uwp", "Marcar enviados", "vo_tools.neryus_uwp.service",
            "clasificar_pendientes", "es_procesable"),
+    Fuente("ebay", "ebay", "", "vo_tools.ebay.service",
+           "clasificar_pendientes", "es_procesable"),
     Fuente("ovoko", "ovoko", "", "vo_tools.ovoko.service",
            "clasificar_pendientes", "es_procesable"),
 )
