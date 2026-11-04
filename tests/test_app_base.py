@@ -49,11 +49,11 @@ def test_ventana_abre_inicio_y_cada_modulo(qapp):
 
 def test_tarjeta_de_inicio_abre_su_modulo(qapp):
     from vo_tools.launcher import MainWindow
-    from vo_tools.neryus_uwp.widget import NeryusUwpWidget
+    from vo_tools.neryus_uwp.widget import NeryusWidget
 
     win = MainWindow()
     win.modulo_actual().tarjetas["neryus_uwp"].pulsada.emit()
-    assert isinstance(win.modulo_actual(), NeryusUwpWidget)
+    assert isinstance(win.modulo_actual(), NeryusWidget)
 
 
 def test_cambio_de_tema_en_caliente(qapp, monkeypatch):

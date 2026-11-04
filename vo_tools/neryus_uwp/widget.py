@@ -9,6 +9,7 @@ from __future__ import annotations
 from vo_tools.neryus_uwp import service
 from vo_tools.neryus_uwp.models import ClasifPro
 from vo_tools.ui.lote import PantallaLote
+from vo_tools.ui.pestanas import PantallaPestanas
 
 _ESTADO_CLASIF = {
     "neryus": ("Listo (Neryus)", "ok"),
@@ -72,3 +73,19 @@ class NeryusUwpWidget(PantallaLote):
 
     def linea_confirmacion(self, c: ClasifPro) -> str:
         return c.pid + (f"  {c.tracking}" if c.tracking else "")
+
+
+class _MarcarEnviadosPestana(NeryusUwpWidget):
+    EN_PESTANA = True
+
+
+class NeryusWidget(PantallaPestanas):
+    """Neryus / UWP: crear los pedidos nuevos (PRO «pendiente» → venta en VO)
+    y marcar como enviados los ya embalados."""
+
+    def __init__(self) -> None:
+        from vo_tools.neryus_uwp.pedidos_widget import CrearPedidosNeryusWidget
+        self.pedidos = CrearPedidosNeryusWidget()
+        self.enviados = _MarcarEnviadosPestana()
+        super().__init__("Neryus / UWP", [("Crear pedidos", self.pedidos),
+                                          ("Marcar enviados", self.enviados)])

@@ -13,6 +13,7 @@ from vo_tools.ecooparts import service as s_ec
 from vo_tools.ecooparts.widget import EcoopartsFacturasWidget
 from vo_tools.francecasse import service as s_fc
 from vo_tools.francecasse.widget import FranceCasseWidget
+from vo_tools.neryus_uwp import pedidos_service as s_np
 from vo_tools.neryus_uwp import service as s_ny
 from vo_tools.opisto import service as s_op
 from vo_tools.ovoko import service as s_ov
@@ -48,16 +49,19 @@ _MODOS = {
     (s_ec, "clasificar_facturas"): ["a_pujar", "avisar"],
     (s_fc, "clasificar_pendientes"): ["ok", "ok", "fallo"],
     (s_ny, "clasificar_pendientes"): ["neryus", "uwp", "avisar"],
+    (s_np, "clasificar_pedidos"): ["crear", "no_disponible", "revisar"],
     (s_ov, "clasificar_pendientes"): [],
 }
 _ESPERADOS = {"opisto_facturas": 3, "opisto_envios": 2, "ecooparts_envios": 2,
-              "ecooparts_facturas": 1, "francecasse": 2, "neryus_uwp": 2, "ovoko": 0}
+              "ecooparts_facturas": 1, "francecasse": 2, "neryus_uwp": 2, "neryus_pedidos": 2,
+              "ovoko": 0}
 
 # Funciones que escriben: si alguna se llama, la prueba falla.
 _ESCRITURAS = ((s_op, "subir_facturas"), (s_op, "procesar_envios"),
                (s_ec, "procesar_envios"), (s_ec, "subir_facturas"),
                (s_rp, "marcar_enviados"), (s_fc, "marcar_enviados"),
-               (s_ny, "marcar_enviados"), (s_ov, "subir_facturas"))
+               (s_ny, "marcar_enviados"), (s_np, "procesar_pedidos"),
+               (s_ov, "subir_facturas"))
 
 
 @pytest.fixture

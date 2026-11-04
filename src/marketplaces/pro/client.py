@@ -310,3 +310,126 @@ def marcar_enviado_uwp(token: str, cli: httpx.Client, pid: str,
         r.raise_for_status()
     except httpx.HTTPError as e:
         raise ProError(f"PRO: error de xarxa marcant enviat UWP {pid}: {e}") from e
+
+
+# --- Pedidos nous per verificar (crear pedido a VO) -------------------------
+#
+# Captura real 04/11/2026 (pedidos 296187 i 296149): la llista "pendiente"
+# és GET /pedido/0/f/p; cada fila porta el pid, la plataforma, l'id de la peça
+# a jgrmp (<a id="copy<pid>">810224</a>), el nom de la peça (<strong>) i el
+# vehicle (<span class="text-uppercase">). Verificar és un formulari:
+# el ✓ (GET /pedido/<pid>/e/v) només obre /a/verificar; el que escriu és
+# POST /pedido/<pid>/a/verificarguardar amb motivo (radio) i otro (text).
+
+MOTIVO_DISPONIBLE = "0"
+MOTIVO_NO_DISPONIBLE = "1"
+MOTIVO_NO_EXISTE_ID = "2"
+MOTIVO_DEFECTUOSA = "3"
+MOTIVO_NO_COINCIDE_MODELO = "4"
+MOTIVO_OTRO = "10"
+
+
+@dataclass
+class PedidoProNuevo:
+    pid: str
+    plataforma: str
+    jgrmp: str = ""      # id de la peça a la integració / ERP (id_referencia_plataforma)
+    pieza: str = ""
+    vehiculo: str = ""
+
+    @property
+    def es_neryus(self) -> bool:
+        return self.plataforma.strip().lower() == "neryus"
+
+
+def _parse_fila_nueva(div) -> PedidoProNuevo | None:
+    base = _parse_fila(div)
+    if base is None:
+        return None
+    col = div.find("div", class_="col-8")
+    jgrmp = div.find("a", id=f"copy{base.pid}")
+    return PedidoProNuevo(
+        pid=base.pid, plataforma=base.plataforma,
+        jgrmp=_text(jgrmp),
+        pieza=_text(col.find("strong")) if col else "",
+        vehiculo=_text(col.find("span", class_="text-uppercase")) if col else "")
+
+
+def parsear_pendientes_verificar(html: str) -> list[PedidoProNuevo]:
+    soup = BeautifulSoup(html, "html.parser")
+    resultat: list[PedidoProNuevo] = []
+    for div in soup.select("div.row.pedido"):
+        fila = _parse_fila_nueva(div)
+        if fila is not None:
+            resultat.append(fila)
+    return resultat
+
+
+def listar_pendientes_verificar(token: str, cli: httpx.Client) -> list[PedidoProNuevo]:
+    """GET /pedido/0/f/p — pedidos en estat "pendiente" (encara sense verificar)."""
+    try:
+        r = cli.get(_url(token, "/pedido/0/f/p"), headers=_HEADERS_BASE, timeout=_TIMEOUT)
+        r.raise_for_status()
+    except httpx.HTTPError as e:
+        raise ProError(f"PRO: error de xarxa al llistar pendents de verificar: {e}") from e
+    return parsear_pendientes_verificar(r.text)
+
+
+def _num(txt: str) -> float:
+    return float(txt.strip().replace(".", "").replace(",", "."))
+
+
+def precios_pedido(html: str) -> tuple[float | None, float | None]:
+    """(net, total amb IVA) de la taula "venta plataforma" de la fitxa.
+    El net és la 3a columna de la fila "Descuento …" (p.ex. 17,28): és el preu
+    que va a VO. Sense fila de descompte torna None (no s'endevina res)."""
+    soup = BeautifulSoup(html, "html.parser")
+    neto = total = None
+    for tr in soup.select("table tbody tr"):
+        tds = [td.get_text(strip=True) for td in tr.find_all("td")]
+        if len(tds) != 3:
+            continue
+        try:
+            if tds[0].lower().startswith("descuento"):
+                neto = _num(tds[2])
+            elif tds[0].upper() == "TOTAL":
+                total = _num(tds[2])
+        except ValueError:
+            continue
+    return neto, total
+
+
+def verificar_pedido(token: str, cli: httpx.Client, pid: str, motivo: str,
+                     otro: str = "") -> None:
+    """POST /pedido/<pid>/a/verificarguardar. motivo=0 Disponible (verificat),
+    1 Pieza no disponible… NOMÉS cridar després de confirmació explícita."""
+    try:
+        r = cli.post(
+            _url(token, f"/pedido/{pid}/a/verificarguardar"),
+            data={"motivo": motivo, "otro": otro},
+            headers={
+                **_HEADERS_BASE,
+                "Content-Type": "application/x-www-form-urlencoded",
+                "Referer": _url(token, f"/pedido/{pid}/a/verificar"),
+                "Origin": BASE,
+            },
+            timeout=_TIMEOUT)
+        r.raise_for_status()
+    except httpx.HTTPError as e:
+        raise ProError(f"PRO: error de xarxa verificant {pid}: {e}") from e
+
+
+def esta_verificado(html: str, pid: str) -> bool:
+    """Captura real 04/11/2026 (296149 ja verificat): a la fitxa el pas fet surt
+    com <span class="bot-si … la-check" title="verificado"> i, a la línia de
+    temps, <span class="col granmarcado … la-check"> amb la data (pendent:
+    «granpendiente» i «----»)."""
+    soup = BeautifulSoup(html, "html.parser")
+    div = soup.find("div", id=f"pedido{pid}")
+    if div is None:
+        return False
+    for span in div.find_all("span", title="verificado"):
+        clases = span.get("class") or []
+        if "la-check" in clases and ("bot-si" in clases or "granmarcado" in clases):
+            return True
+    return False
