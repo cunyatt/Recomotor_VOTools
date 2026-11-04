@@ -334,9 +334,10 @@ def test_ec_clasificar_facturas_solo_los_que_no_tienen(ec_sesion, monkeypatch):
 
 # --- Pantallas ------------------------------------------------------------------
 
-def test_opisto_tiene_dos_pestanas_y_lotes_separados(pantalla_lote, monkeypatch):
+def test_opisto_tiene_tres_pestanas_y_lotes_separados(pantalla_lote, monkeypatch):
     w = pantalla_lote(OpistoWidget)
-    assert [w.pestanas.tabText(i) for i in range(w.pestanas.count())] == ["Facturas", "Envíos"]
+    assert [w.pestanas.tabText(i) for i in range(w.pestanas.count())] == [
+        "Facturas", "Envíos", "Para preparar"]
     datos = {"transportista": "DHL", "num_seguimiento": "T", "id_referencia_plataforma": "R"}
     clasifs = [me._ClasifOpisto(_ped_op("1"), "enviar", datos),
                me._ClasifOpisto(_ped_op("2"), "cancelar", {"id_referencia_plataforma": "R"}),

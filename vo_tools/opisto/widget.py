@@ -6,7 +6,7 @@ from __future__ import annotations
 import src.marketplaces.opisto.client as oc
 from vo_tools import formato
 from vo_tools.opisto import service
-from vo_tools.opisto.service import ClasifEnvioOpisto
+from vo_tools.opisto.service import ClasifEnvioOpisto, ClasifParaPreparar
 from vo_tools.ui.lote import PantallaLote
 from vo_tools.ui.pestanas import PantallaPestanas
 
@@ -120,8 +120,76 @@ class OpistoEnviosWidget(PantallaLote):
         return "Opisto avisa por email al cliente de cada envío."
 
 
+_ESTADO_PP = {
+    service.MODO_PREPARAR: ("Preparar", "ok"),
+    service.MODO_CANCELAR_PP: ("Cancelar", "aviso"),
+    service.MODO_REVISAR_PP: ("Revisar", "neutro"),
+    service.MODO_FALLO_PP: ("Fallo", "error"),
+}
+
+
+class OpistoPrepararWidget(PantallaLote):
+    EN_PESTANA = True
+    TITULO = "Opisto"
+    SUBTITULO = ("Pedidos «Para preparar»: los cancelados en VO pasan a Cancelado (con su "
+                 "factura) y el resto a Preparado.")
+    TEXTO_PROCESAR = "Actualizar en Opisto"
+    TEXTO_SIMULACION = "Simulación (no escribe nada en Opisto)"
+    TEXTO_VACIO = "Pulsa «Consultar pendientes» para ver los pedidos «Para preparar»."
+    TEXTO_SIN_PENDIENTES = "Ningún pedido «Para preparar» en Opisto."
+    PIE = "Mostrando {n} pedido(s) «Para preparar»"
+    TEXTO_HECHO = "Hecho"
+    COPIAR_PEDIDO = True
+    COLUMNAS = ("Pedido", "Cliente", "Estado", "Venta VO", "Factura", "Detalle")
+    ESTADISTICAS = (
+        ("A Preparado", lambda c: c.modo == service.MODO_PREPARAR),
+        ("A Cancelado", lambda c: c.modo == service.MODO_CANCELAR_PP),
+        ("Revisar", lambda c: c.modo in (service.MODO_REVISAR_PP, service.MODO_FALLO_PP)),
+    )
+    FUENTE = "opisto_preparar"
+
+    def fn_clasificar(self):
+        return service.clasificar_para_preparar
+
+    def fn_procesar(self):
+        return service.procesar_para_preparar
+
+    def clave(self, c: ClasifParaPreparar) -> str:
+        return c.pedido.id
+
+    def es_procesable(self, c: ClasifParaPreparar) -> bool:
+        return service.para_preparar_procesable(c)
+
+    def codigo_vo(self, c: ClasifParaPreparar) -> str:
+        return c.pedido.id
+
+    def fila(self, c: ClasifParaPreparar) -> tuple[list[str], str, str]:
+        estado, tono = _ESTADO_PP.get(c.modo, (c.modo, "neutro"))
+        factura = ("Subida" if c.pedido.statut == "CommandeTraitee" else
+                   "Se subirá" if c.factura_pendiente else "Pendiente")
+        return ([c.pedido.id, c.pedido.cliente, "", c.venta, factura, c.aviso or c.error],
+                estado, tono)
+
+    def lotes(self, pendientes: list) -> list[tuple[str, list]]:
+        return [("PREPARADO", [c for c in pendientes if c.modo == service.MODO_PREPARAR]),
+                ("CANCELADO", [c for c in pendientes if c.modo == service.MODO_CANCELAR_PP])]
+
+    def linea_confirmacion(self, c: ClasifParaPreparar) -> str:
+        extra = "  (+ factura)" if c.factura_pendiente else ""
+        return f"{c.pedido.id}  {c.pedido.cliente}  {c.venta}{extra}"
+
+    def aviso_confirmacion(self, nombre_lote: str) -> str:
+        if nombre_lote == "CANCELADO":
+            return ("Se sube la factura de la venta de VO a los que aún no la tienen y se "
+                    "marcan como Cancelado en Opisto.")
+        return ("Se marcan como Preparado en Opisto y se avisa al cliente por email "
+                "(«su pedido está preparado»; solo clientes en francés).")
+
+
 class OpistoWidget(PantallaPestanas):
     def __init__(self) -> None:
         self.facturas = OpistoFacturasWidget()
         self.envios = OpistoEnviosWidget()
-        super().__init__("Opisto", [("Facturas", self.facturas), ("Envíos", self.envios)])
+        self.preparar = OpistoPrepararWidget()
+        super().__init__("Opisto", [("Facturas", self.facturas), ("Envíos", self.envios),
+                                    ("Para preparar", self.preparar)])
