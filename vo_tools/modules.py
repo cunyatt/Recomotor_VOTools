@@ -64,6 +64,11 @@ def _crear_francecasse() -> QWidget:
     return FranceCasseWidget()
 
 
+def _crear_consultas_almacen() -> QWidget:
+    from vo_tools.consultas_almacen.widget import ConsultasAlmacenWidget
+    return ConsultasAlmacenWidget()
+
+
 def _crear_ovoko() -> QWidget:
     from vo_tools.ovoko.widget import OvokoWidget
     return OvokoWidget()
@@ -94,6 +99,11 @@ MODULOS: tuple[ModuleDef, ...] = (
     ModuleDef("ovoko", "Ovoko", "Reembolsos", "Plataformas", "reembolso",
               "Marketplaces", "Subir las facturas de crédito de los reembolsos pendientes.",
               crear=_crear_ovoko),
+    ModuleDef("consultas_almacen", "Consultas almacén", "Telegram del almacén", "Almacén",
+              "mensaje", "Común",
+              "Enviar una consulta sobre una pieza (ID, nombre y ubicación) al grupo de "
+              "Telegram del almacén.",
+              crear=_crear_consultas_almacen),
 )
 
 

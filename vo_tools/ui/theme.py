@@ -225,9 +225,9 @@ QCheckBox {{ spacing: 8px; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {p['borde_fuerte']}; border-radius: 4px;
                        background: {p['superficie']}; }}
 QCheckBox::indicator:checked {{ background: {p['primario']}; border-color: {p['primario']}; }}
-QComboBox, QLineEdit {{ background: {p['superficie']}; border: 1px solid {p['borde_fuerte']}; border-radius: 6px;
+QComboBox, QLineEdit, QPlainTextEdit {{ background: {p['superficie']}; border: 1px solid {p['borde_fuerte']}; border-radius: 6px;
                        padding: 7px 10px; }}
-QComboBox:focus, QLineEdit:focus {{ border-color: {p['primario']}; }}
+QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {p['primario']}; }}
 QProgressBar {{ border: none; background: {p['borde']}; border-radius: 2px; max-height: 4px; }}
 QProgressBar::chunk {{ background: {p['primario']}; border-radius: 2px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}

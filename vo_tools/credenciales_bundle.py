@@ -38,6 +38,7 @@ FICHEROS_COMPARTIDOS: tuple[str, ...] = (
     "cred_francecasse.json",
     "cred_pro.json",
     "cred_ovoko.json",
+    "cred_telegram.json",         # bot del grupo del almacén (Consultas almacén)
     "cred_actualizaciones.json",  # token de solo lectura de VOTools-releases
 )
 
