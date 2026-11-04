@@ -15,7 +15,27 @@ def qapp():
 
     app = QApplication.instance() or QApplication([])
     theme.aplicar_tema(app, "claro")  # tema fijado: las pruebas no dependen de Windows
-    return app
+    yield app
+    _cerrar_qt(app)
+
+
+def _cerrar_qt(app) -> None:
+    """Destruye las ventanas de las pruebas con QApplication aún viva. Sin esto
+    Python libera los objetos de Qt en cualquier orden al salir y el proceso
+    revienta al final (Segmentation fault / exit 1 en GitHub Actions, visto
+    04/11/2026 con 469 pruebas en verde). Lo mismo que hace la app al cerrar."""
+    import gc
+
+    from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool
+    from PySide6.QtWidgets import QApplication
+
+    QThreadPool.globalInstance().waitForDone(5000)
+    for w in QApplication.topLevelWidgets():
+        w.close()
+        w.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    app.processEvents()
+    gc.collect()
 
 
 @pytest.fixture(autouse=True)
