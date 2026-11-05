@@ -12,6 +12,7 @@ import src.marketplaces.opisto.client as oc
 import src.marketplaces.ovoko.client as ovoko
 import src.marketplaces.pro.client as pro
 import src.marketplaces.ricambipro.client as rp
+import src.marketplaces.ebay.client as ebay
 import src.mensajeria.telegram as tg
 from src.correo import gmail
 
@@ -38,6 +39,10 @@ def describir_error(exc: BaseException) -> str:
     if isinstance(exc, tg.SinCredencialesTelegramError):
         return f"{exc}\n\nPonlos en tu avatar → «Contraseñas…» → Telegram (almacén)."
     if isinstance(exc, tg.TelegramError):
+        return str(exc)
+    if isinstance(exc, ebay.SinCredencialesEbayError):
+        return f"{exc}\n\nPonlas en tu avatar → «Contraseñas…» → eBay."
+    if isinstance(exc, ebay.EbayError):
         return str(exc)
     if isinstance(exc, gmail.SinClienteGmailError):
         return (f"{exc}\n\nPon el ID y el secreto del cliente OAuth («Aplicación de "
