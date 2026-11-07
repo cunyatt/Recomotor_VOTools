@@ -30,6 +30,8 @@ def _medios_en_tmp(monkeypatch, tmp_path):
     from src.chats import medios, traduccion
     monkeypatch.setattr(medios, "appdata_dir", lambda: tmp_path)
     monkeypatch.setattr(traduccion, "appdata_dir", lambda: tmp_path)   # sin clave de DeepL
+    from src.correo import gmail
+    monkeypatch.setattr(gmail, "appdata_dir", lambda: tmp_path)   # sin Google real
 
 
 def test_respondio_adjuntos_como_la_api_real():

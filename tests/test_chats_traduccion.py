@@ -21,6 +21,8 @@ def _aislado(monkeypatch, tmp_path):
     from src.chats import medios
     monkeypatch.setattr(medios, "appdata_dir", lambda: tmp_path)
     monkeypatch.setattr(tr, "appdata_dir", lambda: tmp_path)
+    from src.correo import gmail
+    monkeypatch.setattr(gmail, "appdata_dir", lambda: tmp_path)
 
 
 def _deepl(vistos, detectado="EN", estado=200):
