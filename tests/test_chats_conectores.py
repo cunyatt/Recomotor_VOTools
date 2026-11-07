@@ -109,13 +109,17 @@ def test_ebay_responder_con_imagenes_sube_a_eps_y_las_adjunta(tmp_path):
     def handler(req):
         if req.url.path.endswith("/oauth2/token"):
             return httpx.Response(200, json={"access_token": "acc", "expires_in": 7200})
+        if req.url.host == "apim.ebay.com":
+            assert req.headers["Authorization"] == "Bearer acc"
+            vistos.append(("media", req.headers.get("content-type", ""), req.content))
+            # Respuesta real (vista 07/11/2026).
+            return httpx.Response(201, headers={"location": "https://apim.ebay.com/commerce/"
+                                                "media/v1_beta/image/6ZwA"}, json={
+                "expirationDate": "2026-12-07T17:43:39Z",
+                "imageUrl": "https://i.ebayimg.com/00/s/abc/$_1.JPG?set_id=1",
+                "maxDimensionImageUrl": "https://i.ebayimg.com/00/s/abc/$_57.JPG"})
         llamada = req.headers["X-EBAY-API-CALL-NAME"]
-        cuerpo = req.content
-        vistos.append((llamada, req.headers.get("content-type", ""), cuerpo))
-        if llamada == "UploadSiteHostedPictures":
-            return httpx.Response(200, text=_xml(llamada, "<SiteHostedPictureDetails><FullURL>"
-                                                 "https://i.ebayimg.com/00/s/abc/$_57.JPG"
-                                                 "</FullURL></SiteHostedPictureDetails>"))
+        vistos.append((llamada, req.headers.get("content-type", ""), req.content))
         return httpx.Response(200, text=_xml(llamada))
 
     conv = Conversacion("ebay", "cuny-53|880076379067", "cuny-53", extra={
@@ -123,9 +127,9 @@ def test_ebay_responder_con_imagenes_sube_a_eps_y_las_adjunta(tmp_path):
     with _cli(handler) as cli:
         m = _con().responder(cli, conv, "Aquí la tienes", [foto])
     subida, rtq = vistos
-    assert subida[0] == "UploadSiteHostedPictures" and subida[1].startswith("multipart/form-data")
-    assert b'name="XML Payload"' in subida[2] and b"<PictureName>pieza 1</PictureName>" in subida[2]
-    assert b'filename="pieza 1.jpg"' in subida[2] and b"\xff\xd8JPEG" in subida[2]
+    assert subida[0] == "media" and subida[1].startswith("multipart/form-data")
+    assert b'name="image"; filename="pieza 1.jpg"' in subida[2] and b"\xff\xd8JPEG" in subida[2]
+    assert b"Content-Type: image/jpeg" in subida[2]
     xml = rtq[2].decode()
     assert ("<MessageMedia><MediaURL>https://i.ebayimg.com/00/s/abc/$_57.JPG</MediaURL>"
             "<MediaName>pieza 1.jpg</MediaName></MessageMedia>") in xml
@@ -158,15 +162,14 @@ def test_ebay_si_falla_la_subida_no_se_envia_nada(tmp_path):
     def handler(req):
         if req.url.path.endswith("/oauth2/token"):
             return httpx.Response(200, json={"access_token": "acc", "expires_in": 7200})
-        llamada = req.headers["X-EBAY-API-CALL-NAME"]
-        vistos.append(llamada)
-        return httpx.Response(200, text=_xml(llamada, "<Errors><LongMessage>Imagen no válida"
-                                             "</LongMessage></Errors>", "Failure"))
+        vistos.append(req.url.host)
+        return httpx.Response(400, json={"errors": [{"errorId": 190000,
+                                                     "longMessage": "Imagen no válida"}]})
 
     conv = Conversacion("ebay", "a|1", "a", extra={"anuncio": "1", "responder_a": "E"})
     with _cli(handler) as cli, pytest.raises(ChatConectorError, match="Imagen no válida"):
         _con().responder(cli, conv, "hola", [foto])
-    assert vistos == ["UploadSiteHostedPictures"]
+    assert vistos == ["apim.ebay.com"]            # la respuesta (RTQ) no llega a salir
 
 
 def test_servicio_adjuntos_solo_donde_se_puede(tmp_path):
