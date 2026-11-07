@@ -349,8 +349,8 @@ def test_ebay_agrupa_por_comprador_y_anuncio_y_marca_pendientes():
     assert not salida["hans|111"].pendiente              # Replied = true
     assert not salida["marie|222"].pendiente and salida["marie|222"].ultimo_texto == "Sí, hoy"
     cabeceras = [c for n, c in vistos if "ReturnHeaders" in c]
-    assert len(cabeceras) == 2 and all("<StartTime>2026-11-07T10:00:00.000Z" in c
-                                       for c in cabeceras)
+    assert len(cabeceras) == 2          # recibidos + enviados, siempre la ventana entera
+    assert marc.extra["ultimo_id"] == "1"
 
 
 def test_ebay_leido_no_cuenta_como_pendiente():
@@ -363,10 +363,24 @@ def test_ebay_leido_no_cuenta_como_pendiente():
     assert not salida["ana|1"].pendiente and salida["pau|2"].pendiente
 
 
-def test_ebay_primera_consulta_mira_14_dias():
+def test_ebay_siempre_reevalua_14_dias_y_reutiliza_textos():
+    """Fallo real 07/11/2026: «Read»/«Replied» cambian sin mensajes nuevos; con la
+    ventana incremental los leídos seguían como pendientes."""
+    assert ce.ConectorEbay.instantanea
+    vistos = []
+    con = _con()
+    con.conocidas = [Conversacion("ebay", "ana|1", "ana", ultimo_texto="Gracias!",
+                                  extra={"ultimo_id": "1"})]
+    recibidos = [_cab("1", "ana", 0, item="1", leido="true"), _cab("2", "pau", 5, item="2")]
+    with _cli(_ebay_handler(vistos, recibidos, [], {"2": "¿Precio?"})) as cli:
+        salida = {c.id_externo: c for c in con.conversaciones(cli, T0)}
+    assert salida["ana|1"].ultimo_texto == "Gracias!" and not salida["ana|1"].pendiente
+    detalles = [c for n, c in vistos if "ReturnMessages" in c]
+    assert len(detalles) == 1 and "<MessageID>2</MessageID>" in detalles[0]
+    assert "<MessageID>1</MessageID>" not in detalles[0]     # ya lo teníamos
     vistos = []
     with _cli(_ebay_handler(vistos)) as cli:
-        assert _con().conversaciones(cli, None) == []
+        assert _con().conversaciones(cli, T0) == []
     import re
     inicio = datetime.fromisoformat(re.search(r"<StartTime>(.*?)<", vistos[0][1]).group(1)
                                     .replace("Z", "+00:00"))
