@@ -224,8 +224,8 @@ def enviar(clave: str, texto: str, *, confirmado: bool, visto_hasta: str,
     if not confirmado:
         raise ChatsError("Falta confirmar el envío.")
     texto = (texto or "").strip()
-    if not texto:
-        raise ChatsError("El mensaje está vacío (eBay y WhatsApp piden texto).")
+    if not texto and not adjuntos:
+        raise ChatsError("El mensaje está vacío.")
     cache = cache or CacheChats()
     conv = _conversacion(cache, clave)
     con = _conector(conv.plataforma, lista)

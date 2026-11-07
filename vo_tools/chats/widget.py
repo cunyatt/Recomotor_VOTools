@@ -547,8 +547,9 @@ class ChatsWidget(QWidget):
         for b in (self.btn_asignar, self.btn_cerrar):
             b.setVisible(gestionable)
             b.setEnabled(gestionable and not self._gestionando)
-        listo = bool(conv and self.mensajes and self.respuesta.toPlainText().strip()
-                     and not self._enviando)
+        hay_algo = bool(self.respuesta.toPlainText().strip() or (
+            service.admite_adjuntos(conv) and self._adjuntos_actuales()))
+        listo = bool(conv and self.mensajes and hay_algo and not self._enviando)
         self.btn_enviar.setEnabled(listo)
         adjuntar = service.admite_adjuntos(conv)
         self.btn_adjuntar.setVisible(adjuntar)
@@ -578,20 +579,20 @@ class ChatsWidget(QWidget):
             if len(self._adjuntos_actuales()) + len(rutas) > 5:
                 self.info.mostrar("eBay admite como mucho 5 imágenes por mensaje.", "aviso")
             self.adjuntos[self.actual] = todas
-            self._pintar_adjuntos()
+            self._botones()
 
     def quitar_adjuntos(self) -> None:
         self.adjuntos.pop(self.actual or "", None)
-        self._pintar_adjuntos()
+        self._botones()
 
     def enviar(self, forzar: bool = False) -> None:
         conv = self._conv_actual()
         texto = self.respuesta.toPlainText().strip()
-        if conv is None or not texto or self._enviando:
-            return
         rutas = self._adjuntos_actuales() if service.admite_adjuntos(conv) else []
+        if conv is None or not (texto or rutas) or self._enviando:
+            return
         if not forzar:
-            vista = texto if len(texto) <= 400 else texto[:400] + "…"
+            vista = (texto if len(texto) <= 400 else texto[:400] + "…") or "(sin texto)"
             con_imagenes = f"\n\n+ {len(rutas)} imagen(es)" if rutas else ""
             if not components.confirmar(
                     self, "Enviar mensaje",

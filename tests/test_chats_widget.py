@@ -87,6 +87,15 @@ def test_adjuntar_imagenes_solo_en_ebay_y_se_envian(pantalla, monkeypatch, tmp_p
     assert nombre == "enviar" and kwargs["adjuntos"] == rutas[:5]
     pantalla.quitar_adjuntos()
     assert "ebay:4" not in pantalla.adjuntos and pantalla.lbl_adjuntos.isHidden()
+    # Solo imágenes, sin texto: también se puede enviar.
+    pantalla._enviando = False
+    pantalla.respuesta.clear()
+    assert not pantalla.btn_enviar.isEnabled()
+    pantalla.elegir_adjuntos()
+    assert pantalla.btn_enviar.isEnabled()
+    pantalla.enviar()
+    nombre, kwargs = llamadas[-1]
+    assert nombre == "enviar" and kwargs["adjuntos"] == rutas[:5]
 
 
 def test_cerrar_pide_confirmacion(pantalla, monkeypatch):

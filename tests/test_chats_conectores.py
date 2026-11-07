@@ -136,6 +136,28 @@ def test_ebay_responder_con_imagenes_sube_a_eps_y_las_adjunta(tmp_path):
     assert m.adjuntos[0].url.startswith("https://i.ebayimg.com/") and m.adjuntos[0].local == str(foto)
 
 
+def test_ebay_solo_imagen_sin_texto_una_sola_llamada(tmp_path):
+    foto = tmp_path / "a.jpg"
+    foto.write_bytes(b"x")
+    conv = Conversacion("ebay", "a|1", "a", extra={"anuncio": "1", "responder_a": "E"})
+    rtq = []
+
+    def handler(req):
+        if req.url.path.endswith("/oauth2/token"):
+            return httpx.Response(200, json={"access_token": "acc", "expires_in": 7200})
+        if req.url.host == "apim.ebay.com":
+            return httpx.Response(201, json={"maxDimensionImageUrl": "https://i.ebayimg.com/x"})
+        rtq.append(req.content.decode())
+        return httpx.Response(200, text=_xml("AddMemberMessageRTQ"))
+
+    with _cli(handler) as cli:
+        m = _con().responder(cli, conv, "", [foto])
+        with pytest.raises(ValueError, match="vacío"):
+            _con().responder(cli, conv, "  ", [])
+    assert len(rtq) == 1 and "<Body></Body>" in rtq[0] and "<MessageMedia>" in rtq[0]
+    assert m.texto == "" and len(m.adjuntos) == 1
+
+
 def test_ebay_imagenes_se_validan_antes_de_enviar(tmp_path):
     conv = Conversacion("ebay", "a|1", "a", extra={"anuncio": "1", "responder_a": "E"})
     pdf = tmp_path / "f.pdf"
