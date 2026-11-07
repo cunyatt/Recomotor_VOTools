@@ -319,7 +319,7 @@ class ChatsWidget(QWidget):
         botones.addWidget(self.btn_cerrar)
         botones.addStretch(1)
         # eBay: imágenes (pedido 07/11/2026); WhatsApp cuando haya dónde alojarlas.
-        self.btn_adjuntar = Button("Adjuntar imágenes…", "secundario",
+        self.btn_adjuntar = Button("Adjuntar…", "secundario",
                                    lambda: self.elegir_adjuntos())
         botones.addWidget(self.btn_adjuntar)
         # DeepL: lo escrito en castellano se envía en el idioma del cliente (07/11/2026).
@@ -592,8 +592,13 @@ class ChatsWidget(QWidget):
             self.chk_traducir.setText(
                 f"Enviar en {traduccion.nombre(str(conv.extra.get('idioma') or ''))}")
         adjuntar = service.admite_adjuntos(conv)
-        self.btn_adjuntar.setVisible(adjuntar)
+        # WhatsApp sin permiso de Drive: se ve, desactivado, y explica qué falta.
+        self.btn_adjuntar.setVisible(bool(conv and conv.plataforma in
+                                          service.ADJUNTOS_ENVIABLES))
         self.btn_adjuntar.setEnabled(adjuntar and not self._enviando)
+        self.btn_adjuntar.setToolTip(
+            "" if adjuntar else "Para enviar archivos por WhatsApp, en «Correos» pulsa "
+                                "«Conectar Gmail» otra vez y acepta Google Drive.")
         self._pintar_adjuntos()
 
     # --- Imágenes para enviar (eBay) -------------------------------------------
@@ -603,7 +608,7 @@ class ChatsWidget(QWidget):
     def _pintar_adjuntos(self) -> None:
         rutas = self._adjuntos_actuales()
         self.lbl_adjuntos.setText(
-            f"📎 {len(rutas)} imagen(es): " + ", ".join(Path(r).name for r in rutas)
+            f"📎 {len(rutas)} archivo(s): " + ", ".join(Path(r).name for r in rutas)
             if rutas else "")
         self.lbl_adjuntos.setVisible(bool(rutas))
         self.btn_quitar_adjuntos.setVisible(bool(rutas))
@@ -611,13 +616,13 @@ class ChatsWidget(QWidget):
     def elegir_adjuntos(self) -> None:
         if self.actual is None:
             return
-        rutas, _ = QFileDialog.getOpenFileNames(
-            self, "Imágenes para enviar", "",
-            "Imágenes (*.jpg *.jpeg *.png *.gif *.webp)")
+        conv = self._conv_actual()
+        filtro = service.FILTRO_ARCHIVOS.get(conv.plataforma if conv else "", "")
+        rutas, _ = QFileDialog.getOpenFileNames(self, "Archivos para enviar", "", filtro)
         if rutas:
             todas = (self._adjuntos_actuales() + rutas)[:5]
             if len(self._adjuntos_actuales()) + len(rutas) > 5:
-                self.info.mostrar("eBay admite como mucho 5 imágenes por mensaje.", "aviso")
+                self.info.mostrar("Como mucho 5 archivos por mensaje.", "aviso")
             self.adjuntos[self.actual] = todas
             self._botones()
 

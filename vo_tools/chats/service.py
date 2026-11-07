@@ -20,7 +20,7 @@ from typing import Callable
 
 import httpx
 
-from src.chats import medios, traduccion
+from src.chats import drive, medios, traduccion
 from src.chats.cache import CacheChats
 from src.chats.errores import SinCredencialesChatError
 from src.chats.modelo import ENTRANTE, SALIENTE, ConectorChat, Conversacion, Mensaje, ordenar
@@ -94,7 +94,20 @@ def actualizar(cache: CacheChats | None = None, *, ahora: datetime | None = None
             cache.ultima_consulta[con.clave] = ahora
     cache.guardar(ahora)
     medios.purgar()
+    _limpiar_drive()
     return ResultadoActualizacion(ordenar(cache.conversaciones), errores, list(faltan or []))
+
+
+def _limpiar_drive() -> None:
+    """Borra de Google Drive los archivos enviados hace más de un día. Un fallo aquí
+    no importa: se reintenta en la siguiente actualización."""
+    if not drive.disponible():
+        return
+    try:
+        with httpx.Client(timeout=_TIMEOUT) as cli:
+            drive.DriveTemporal().limpiar(cli)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _conector(plataforma: str, lista: list[ConectorChat] | None) -> ConectorChat:
@@ -270,11 +283,21 @@ def cerrar(clave: str, *, confirmado: bool, cache: CacheChats | None = None,
 
 # Tipos que se pueden ENVIAR por plataforma (lo mismo que ``Capacidades.adjuntos`` de
 # cada conector; aquí para que la pantalla lo sepa sin crear conectores).
-ADJUNTOS_ENVIABLES = {"ebay": ("imagen",)}
+ADJUNTOS_ENVIABLES = {"ebay": ("imagen",),
+                      "respondio": ("imagen", "video", "audio", "archivo")}
+FILTRO_ARCHIVOS = {
+    "ebay": "Imágenes (*.jpg *.jpeg *.png *.gif *.webp)",
+    "respondio": "Imágenes, vídeos, audios y PDF (*.jpg *.jpeg *.png *.webp *.mp4 *.3gp "
+                 "*.mp3 *.ogg *.opus *.m4a *.aac *.amr *.pdf)",
+}
 
 
 def admite_adjuntos(conv: Conversacion | None) -> bool:
-    return bool(conv and ADJUNTOS_ENVIABLES.get(conv.plataforma))
+    if not conv or not ADJUNTOS_ENVIABLES.get(conv.plataforma):
+        return False
+    if conv.plataforma == "respondio":   # necesita el enlace temporal de Google Drive
+        return drive.disponible()
+    return True
 
 
 def enviar(clave: str, texto: str, *, confirmado: bool, visto_hasta: str,

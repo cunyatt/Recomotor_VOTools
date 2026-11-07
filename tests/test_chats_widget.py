@@ -71,15 +71,16 @@ def test_botones_de_gestion_solo_en_whatsapp(pantalla, monkeypatch):
 def test_adjuntar_imagenes_solo_en_ebay_y_se_envian(pantalla, monkeypatch, tmp_path):
     llamadas = []
     monkeypatch.setattr(w, "run_in_thread", lambda *a, **k: llamadas.append((a[0].__name__, k)))
-    pantalla.tabla.selectRow(0)                                  # WhatsApp
-    assert pantalla.btn_adjuntar.isHidden()
+    pantalla.tabla.selectRow(0)                                  # WhatsApp sin Drive
+    assert not pantalla.btn_adjuntar.isHidden() and not pantalla.btn_adjuntar.isEnabled()
+    assert "Drive" in pantalla.btn_adjuntar.toolTip()
     pantalla.tabla.selectRow(1)                                  # ebay:4
     assert not pantalla.btn_adjuntar.isHidden()
     rutas = [str(tmp_path / f"{i}.jpg") for i in range(7)]
     monkeypatch.setattr(w.QFileDialog, "getOpenFileNames", lambda *a, **k: (rutas, ""))
     pantalla.elegir_adjuntos()
     assert pantalla.adjuntos["ebay:4"] == rutas[:5]               # máximo 5
-    assert "5 imagen(es)" in pantalla.lbl_adjuntos.text()
+    assert "5 archivo(s)" in pantalla.lbl_adjuntos.text()
     pantalla._hilo_cargado("ebay:4", (None, [Mensaje("m1", ENTRANTE, "Hola", T0)]))
     pantalla.respuesta.setPlainText("Te mando fotos")
     monkeypatch.setattr(w.components, "confirmar", lambda *a: True)
