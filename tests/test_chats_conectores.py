@@ -212,8 +212,30 @@ def test_ebay_pregunta_nueva_solo_en_trading_sale_en_la_bandeja(sin_cred_ebay):
     assert p.id_externo == "pregunta-6566262590019" and p.pendiente
     assert p.cliente == "cuny-53" and p.referencia.startswith("Anuncio 880076379067 · ")
     assert p.extra["tipo"] == "pregunta" and p.url_portal.endswith("/880076379067")
-    xml = next(v[2] for v in vistos if v[0] == "XML")
-    assert "<StartCreationTime>2026-11-07T10:00:00.000Z</StartCreationTime>" in xml
+
+
+def _inicio_trading(vistos):
+    import re
+    xml = next(v[2] for v in vistos if v[0] == "XML" and v[1] == "GetMemberMessages")
+    return datetime.fromisoformat(re.search(r"<StartCreationTime>(.*?)<", xml).group(1)
+                                  .replace("Z", "+00:00"))
+
+
+def test_ebay_ventana_de_preguntas_va_aparte(sin_cred_ebay):
+    """Fallo real 07/11/2026: con la última consulta posterior a la pregunta, esta
+    no salía nunca. Sin preguntas en caché se buscan las de 14 días."""
+    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
+    vistos = []
+    with _cli(_ebay_handler(vistos, convs=[])) as cli:
+        con.conversaciones(cli, T0)
+    hace = datetime.now(timezone.utc) - _inicio_trading(vistos)
+    assert timedelta(days=13, hours=23) < hace < timedelta(days=14, minutes=5)
+    # Con alguna pregunta ya en caché: la ventana normal.
+    con.conocidas = [Conversacion("ebay", "pregunta-1", "x")]
+    vistos = []
+    with _cli(_ebay_handler(vistos, convs=[])) as cli:
+        con.conversaciones(cli, T0)
+    assert _inicio_trading(vistos) == T0
 
 
 def test_ebay_pregunta_que_ya_esta_en_message_api_no_se_duplica(sin_cred_ebay):
@@ -222,14 +244,27 @@ def test_ebay_pregunta_que_ya_esta_en_message_api_no_se_duplica(sin_cred_ebay):
     with _cli(_ebay_handler([], convs=[conv_api], intercambios=[_intercambio()])) as cli:
         salida = con.conversaciones(cli, T0)
     assert [c.id_externo for c in salida] == ["c9"]
-    # Una conversación ANTIGUA del mismo anuncio no tapa la pregunta nueva.
-    vieja = _conv_ebay("c1", "cuny-53", YO, minutos=-600, ref="880076379067")
+    # También si la de la Message API ya estaba en la caché (sin llamadas extra).
+    con.conocidas = [con._conv(conv_api)]
     vistos = []
-    with _cli(_ebay_handler(vistos, convs=[], intercambios=[_intercambio()],
-                            por_anuncio=[vieja])) as cli:
+    with _cli(_ebay_handler(vistos, convs=[], intercambios=[_intercambio()])) as cli:
+        assert con.conversaciones(cli, T0) == []
+    assert not any(v[0] == "GET-ref" for v in vistos)
+    # Una conversación ANTIGUA del mismo anuncio no tapa la pregunta nueva.
+    con.conocidas = [con._conv(_conv_ebay("c1", "cuny-53", YO, minutos=-600,
+                                          ref="880076379067"))]
+    with _cli(_ebay_handler([], convs=[], intercambios=[_intercambio()])) as cli:
         salida = con.conversaciones(cli, T0)
     assert [c.id_externo for c in salida] == ["pregunta-6566262590019"]
-    assert any(v[0] == "GET-ref" for v in vistos)
+
+
+def test_servicio_pasa_las_conocidas_al_conector(tmp_path):
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    cache.poner_conversaciones([_conv("ebay", "pregunta-1"), _conv("respondio", "2")])
+    f = Falso("ebay")
+    f.conocidas = []
+    service.actualizar(cache, ahora=T0, lista=[f])
+    assert [c.clave for c in f.conocidas] == ["ebay:pregunta-1"]
 
 
 def test_ebay_hilo_y_respuesta_de_una_pregunta(sin_cred_ebay):

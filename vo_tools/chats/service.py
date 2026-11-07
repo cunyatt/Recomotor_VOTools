@@ -78,6 +78,8 @@ def actualizar(cache: CacheChats | None = None, *, ahora: datetime | None = None
         for con in lista:
             previa = cache.ultima_consulta.get(con.clave)
             desde = (previa - _SOLAPE) if previa else ahora - _PRIMERA_CONSULTA
+            if hasattr(con, "conocidas"):   # p. ej. eBay: para no duplicar y elegir ventana
+                con.conocidas = [c for c in cache.conversaciones if c.plataforma == con.clave]
             try:
                 nuevas = con.conversaciones(cli, desde)
             except Exception as e:  # noqa: BLE001 — una plataforma no tumba las demás
