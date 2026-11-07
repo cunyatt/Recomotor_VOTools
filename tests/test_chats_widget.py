@@ -24,11 +24,18 @@ CONVS = [_c("ebay", "1", 1, SALIENTE, "Hans"), _c("respondio", "2", 2, ENTRANTE,
 
 
 def test_filtrar_por_plataforma_estado_y_texto():
-    assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS)] == ["2", "4", "3", "1"]
-    assert [c.id_externo for c in w.filtrar(CONVS, "eBay", w.TODAS)] == ["4", "1"]
+    # eBay «1» está respondida: no sale (solo pendientes en eBay).
+    assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS)] == ["2", "4", "3"]
+    assert [c.id_externo for c in w.filtrar(CONVS, "eBay", w.TODAS)] == ["4"]
     assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.PENDIENTES)] == ["2", "4"]
     assert [c.id_externo for c in w.filtrar(CONVS, "WhatsApp", w.RESPONDIDAS)] == ["3"]
     assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS, "ENVÍO")] == ["3"]
+
+
+def test_ebay_respondida_desaparece_salvo_la_abierta():
+    assert [c.id_externo for c in w.filtrar(CONVS, "eBay", w.TODAS, mantener="ebay:1")] == [
+        "4", "1"]
+    assert w.oculta(CONVS[0]) and not w.oculta(CONVS[2])   # WhatsApp respondida: se ve
 
 
 def test_fila_y_html_escapan():
@@ -71,7 +78,8 @@ def _conv_equipo(id_, minutos, direccion, equipo="", asignado="", plat="respondi
 
 
 def test_orden_por_ultimo_mensaje_en_los_dos_sentidos():
-    ids = lambda o: [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS, orden=o)]
+    ids = lambda o: [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS, orden=o,
+                                                     mantener="ebay:1")]
     assert ids(w.ORDEN_RECIENTES) == ["3", "2", "1", "4"]
     assert ids(w.ORDEN_ANTIGUOS) == ["4", "1", "2", "3"]
     assert ids(w.ORDEN_PENDIENTES) == ["2", "4", "3", "1"]
@@ -109,9 +117,9 @@ def test_equipo_y_orden_se_recuerdan(qapp, tmp_path):
 
 
 def test_pantalla_pinta_pendientes_primero_y_resumen(pantalla):
-    assert pantalla.tabla.rowCount() == 4
+    assert pantalla.tabla.rowCount() == 3            # la de eBay respondida no sale
     assert pantalla.tabla.clave_de_fila(0) == "respondio:2"
-    assert pantalla.resumen.text().startswith("2 pendiente(s)")
+    assert pantalla.resumen.text() == "2 pendiente(s) · 3 en total"
     pantalla.f_estado.setCurrentText(w.PENDIENTES)
     assert pantalla.tabla.rowCount() == 2
     assert not pantalla.timer.isActive()
@@ -137,6 +145,20 @@ def test_borrador_por_conversacion_y_enviar_cancelado(pantalla, monkeypatch):
     monkeypatch.setattr(w.components, "confirmar", lambda *a: True)
     pantalla.enviar()
     assert llamadas[-1] == "enviar" and not pantalla.btn_enviar.isEnabled()
+
+
+def test_ebay_respondida_se_va_al_cambiar_de_conversacion(pantalla, monkeypatch):
+    monkeypatch.setattr(w, "run_in_thread", lambda *a, **k: None)
+    pantalla.tabla.selectRow(1)                      # ebay:4, pendiente
+    assert pantalla.actual == "ebay:4"
+    pantalla.cache.conversacion("ebay:4").ultima_direccion = SALIENTE   # respondida
+    pantalla.conversaciones = list(pantalla.cache.conversaciones)
+    pantalla._pintar_lista()
+    assert "ebay:4" in [c.clave for c in pantalla.visibles]   # abierta: se queda
+    pantalla.tabla.selectRow(0)
+    from PySide6.QtWidgets import QApplication
+    QApplication.processEvents()
+    assert "ebay:4" not in [c.clave for c in pantalla.visibles]
 
 
 def test_whatsapp_web_se_crea_solo_al_abrir_su_pestana(pantalla, monkeypatch):

@@ -89,11 +89,21 @@ def ordenar_por(convs: list[Conversacion], orden: str) -> list[Conversacion]:
                   reverse=orden != ORDEN_ANTIGUOS)
 
 
+def oculta(c: Conversacion, mantener: str | None = None) -> bool:
+    """eBay: las ya respondidas desaparecen (decisión del usuario 07/11/2026); si el
+    comprador vuelve a escribir, vuelve a salir como pendiente. La que está abierta
+    (``mantener``) se queda hasta cambiar de conversación."""
+    return c.plataforma == "ebay" and not c.pendiente and c.clave != mantener
+
+
 def filtrar(convs: list[Conversacion], plataforma: str, estado: str, texto: str = "",
-            equipo: str = EQUIPO_TODOS, orden: str = ORDEN_PENDIENTES) -> list[Conversacion]:
+            equipo: str = EQUIPO_TODOS, orden: str = ORDEN_PENDIENTES,
+            mantener: str | None = None) -> list[Conversacion]:
     texto = texto.strip().lower()
     salida = []
     for c in convs:
+        if oculta(c, mantener):
+            continue
         if plataforma != TODAS and nombre_plataforma(c.plataforma) != plataforma:
             continue
         if estado == PENDIENTES and not c.pendiente:
@@ -291,7 +301,8 @@ class ChatsWidget(QWidget):
     def _pintar_lista(self) -> None:
         self.visibles = filtrar(self.conversaciones, self.f_plataforma.currentText(),
                                 self.f_estado.currentText(), self.f_texto.text(),
-                                self.f_equipo.currentText(), self.f_orden.currentText())
+                                self.f_equipo.currentText(), self.f_orden.currentText(),
+                                mantener=self.actual)
         filas = [fila(c) for c in self.visibles]
         self.tabla.blockSignals(True)
         self.tabla.set_filas([f for f, _ in filas], [t for _, t in filas],
@@ -300,8 +311,9 @@ class ChatsWidget(QWidget):
             if self.tabla.clave_de_fila(r) == self.actual:
                 self.tabla.selectRow(r)
         self.tabla.blockSignals(False)
-        pendientes = sum(1 for c in self.conversaciones if c.pendiente)
-        self.resumen.setText(f"{pendientes} pendiente(s) · {len(self.conversaciones)} en total")
+        vivas = [c for c in self.conversaciones if not oculta(c)]
+        pendientes = sum(1 for c in vivas if c.pendiente)
+        self.resumen.setText(f"{pendientes} pendiente(s) · {len(vivas)} en total")
 
     def actualizar(self) -> None:
         if self._actualizando:
@@ -346,9 +358,13 @@ class ChatsWidget(QWidget):
         clave = self.tabla.clave_de_fila(filas[0].row()) if filas else None
         if clave == self.actual:
             return
+        anterior = self._conv_actual()
         if self.actual is not None:
             self.borradores[self.actual] = self.respuesta.toPlainText()
         self.actual = clave
+        if anterior is not None and oculta(anterior):
+            # La de eBay recién respondida se va al cambiar de conversación.
+            QTimer.singleShot(0, self._pintar_lista)
         self.mensajes, self.visto_hasta = [], ""
         conv = self._conv_actual()
         self.respuesta.blockSignals(True)
