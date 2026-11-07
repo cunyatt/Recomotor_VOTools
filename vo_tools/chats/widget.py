@@ -19,6 +19,7 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtWidgets import (
     QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
@@ -191,6 +192,7 @@ class ChatsWidget(QWidget):
         self.mensajes: list[Mensaje] = []
         self.visto_hasta = ""
         self.borradores: dict[str, str] = {}
+        self.adjuntos: dict[str, list[str]] = {}   # imágenes por enviar, por conversación
         self._actualizando = False
         self._enviando = False
         self._gestionando = False
@@ -271,6 +273,13 @@ class ChatsWidget(QWidget):
         self.respuesta.setFixedHeight(110)
         self.respuesta.textChanged.connect(self._texto_cambiado)
         dlay.addWidget(self.respuesta)
+        fila_adj = QHBoxLayout()
+        self.lbl_adjuntos = QLabel("", objectName="TextoSuave")
+        self.lbl_adjuntos.setWordWrap(True)
+        self.btn_quitar_adjuntos = Button("Quitar", "secundario", lambda: self.quitar_adjuntos())
+        fila_adj.addWidget(self.lbl_adjuntos, 1)
+        fila_adj.addWidget(self.btn_quitar_adjuntos)
+        dlay.addLayout(fila_adj)
         botones = QHBoxLayout()
         self.btn_portal = Button("Abrir en su web", "secundario", lambda: self.abrir_portal())
         botones.addWidget(self.btn_portal)
@@ -281,6 +290,10 @@ class ChatsWidget(QWidget):
         botones.addWidget(self.btn_asignar)
         botones.addWidget(self.btn_cerrar)
         botones.addStretch(1)
+        # eBay: imágenes (pedido 07/11/2026); WhatsApp cuando haya dónde alojarlas.
+        self.btn_adjuntar = Button("Adjuntar imágenes…", "secundario",
+                                   lambda: self.elegir_adjuntos())
+        botones.addWidget(self.btn_adjuntar)
         self.btn_enviar = Button("Enviar", "primario", lambda: self.enviar())
         botones.addWidget(self.btn_enviar)
         dlay.addLayout(botones)
@@ -537,30 +550,67 @@ class ChatsWidget(QWidget):
         listo = bool(conv and self.mensajes and self.respuesta.toPlainText().strip()
                      and not self._enviando)
         self.btn_enviar.setEnabled(listo)
+        adjuntar = service.admite_adjuntos(conv)
+        self.btn_adjuntar.setVisible(adjuntar)
+        self.btn_adjuntar.setEnabled(adjuntar and not self._enviando)
+        self._pintar_adjuntos()
+
+    # --- Imágenes para enviar (eBay) -------------------------------------------
+    def _adjuntos_actuales(self) -> list[str]:
+        return self.adjuntos.get(self.actual or "", [])
+
+    def _pintar_adjuntos(self) -> None:
+        rutas = self._adjuntos_actuales()
+        self.lbl_adjuntos.setText(
+            f"📎 {len(rutas)} imagen(es): " + ", ".join(Path(r).name for r in rutas)
+            if rutas else "")
+        self.lbl_adjuntos.setVisible(bool(rutas))
+        self.btn_quitar_adjuntos.setVisible(bool(rutas))
+
+    def elegir_adjuntos(self) -> None:
+        if self.actual is None:
+            return
+        rutas, _ = QFileDialog.getOpenFileNames(
+            self, "Imágenes para enviar", "",
+            "Imágenes (*.jpg *.jpeg *.png *.gif *.webp)")
+        if rutas:
+            todas = (self._adjuntos_actuales() + rutas)[:5]
+            if len(self._adjuntos_actuales()) + len(rutas) > 5:
+                self.info.mostrar("eBay admite como mucho 5 imágenes por mensaje.", "aviso")
+            self.adjuntos[self.actual] = todas
+            self._pintar_adjuntos()
+
+    def quitar_adjuntos(self) -> None:
+        self.adjuntos.pop(self.actual or "", None)
+        self._pintar_adjuntos()
 
     def enviar(self, forzar: bool = False) -> None:
         conv = self._conv_actual()
         texto = self.respuesta.toPlainText().strip()
         if conv is None or not texto or self._enviando:
             return
+        rutas = self._adjuntos_actuales() if service.admite_adjuntos(conv) else []
         if not forzar:
             vista = texto if len(texto) <= 400 else texto[:400] + "…"
+            con_imagenes = f"\n\n+ {len(rutas)} imagen(es)" if rutas else ""
             if not components.confirmar(
                     self, "Enviar mensaje",
                     f"Se enviará a {conv.cliente} por {nombre_plataforma(conv.plataforma)}:"
-                    f"\n\n{vista}"):
+                    f"\n\n{vista}{con_imagenes}"):
                 return
         self._enviando = True
         self._botones()
         clave = conv.clave
         run_in_thread(service.enviar, clave, texto, confirmado=True,
-                      visto_hasta=self.visto_hasta, forzar=forzar, cache=self.cache,
+                      visto_hasta=self.visto_hasta, forzar=forzar, adjuntos=list(rutas),
+                      cache=self.cache,
                       on_ok=lambda m, k=clave: self._enviado(k, m),
                       on_error=lambda e, k=clave: self._fallo_envio(k, e))
 
     def _enviado(self, clave: str, _mensaje: Mensaje) -> None:
         self._enviando = False
         self.borradores.pop(clave, None)
+        self.adjuntos.pop(clave, None)
         self.conversaciones = ordenar(self.cache.conversaciones)
         if clave == self.actual:
             self.respuesta.blockSignals(True)

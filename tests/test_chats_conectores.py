@@ -101,6 +101,86 @@ def test_ebay_adjuntos_de_message_media():
     assert [(a.tipo, a.url) for a in m.adjuntos] == [("imagen", "https://i.ebayimg.com/foto.jpg")]
 
 
+def test_ebay_responder_con_imagenes_sube_a_eps_y_las_adjunta(tmp_path):
+    foto = tmp_path / "pieza 1.jpg"
+    foto.write_bytes(b"\xff\xd8JPEG")
+    vistos = []
+
+    def handler(req):
+        if req.url.path.endswith("/oauth2/token"):
+            return httpx.Response(200, json={"access_token": "acc", "expires_in": 7200})
+        llamada = req.headers["X-EBAY-API-CALL-NAME"]
+        cuerpo = req.content
+        vistos.append((llamada, req.headers.get("content-type", ""), cuerpo))
+        if llamada == "UploadSiteHostedPictures":
+            return httpx.Response(200, text=_xml(llamada, "<SiteHostedPictureDetails><FullURL>"
+                                                 "https://i.ebayimg.com/00/s/abc/$_57.JPG"
+                                                 "</FullURL></SiteHostedPictureDetails>"))
+        return httpx.Response(200, text=_xml(llamada))
+
+    conv = Conversacion("ebay", "cuny-53|880076379067", "cuny-53", extra={
+        "comprador": "cuny-53", "anuncio": "880076379067", "responder_a": "6566262590019"})
+    with _cli(handler) as cli:
+        m = _con().responder(cli, conv, "Aquí la tienes", [foto])
+    subida, rtq = vistos
+    assert subida[0] == "UploadSiteHostedPictures" and subida[1].startswith("multipart/form-data")
+    assert b'name="XML Payload"' in subida[2] and b"<PictureName>pieza 1</PictureName>" in subida[2]
+    assert b'filename="pieza 1.jpg"' in subida[2] and b"\xff\xd8JPEG" in subida[2]
+    xml = rtq[2].decode()
+    assert ("<MessageMedia><MediaURL>https://i.ebayimg.com/00/s/abc/$_57.JPG</MediaURL>"
+            "<MediaName>pieza 1.jpg</MediaName></MessageMedia>") in xml
+    assert m.adjuntos[0].url.startswith("https://i.ebayimg.com/") and m.adjuntos[0].local == str(foto)
+
+
+def test_ebay_imagenes_se_validan_antes_de_enviar(tmp_path):
+    conv = Conversacion("ebay", "a|1", "a", extra={"anuncio": "1", "responder_a": "E"})
+    pdf = tmp_path / "f.pdf"
+    pdf.write_bytes(b"%PDF")
+    fotos = []
+    for i in range(6):
+        f = tmp_path / f"{i}.png"
+        f.write_bytes(b"png")
+        fotos.append(f)
+    vistos = []
+    with _cli(_ebay_handler(vistos)) as cli:
+        with pytest.raises(ValueError, match="solo admite imágenes"):
+            _con().responder(cli, conv, "hola", [pdf])
+        with pytest.raises(ValueError, match="5 imágenes"):
+            _con().responder(cli, conv, "hola", fotos)
+    assert not any(v[0] in ("UploadSiteHostedPictures", "AddMemberMessageRTQ") for v in vistos)
+
+
+def test_ebay_si_falla_la_subida_no_se_envia_nada(tmp_path):
+    foto = tmp_path / "a.jpg"
+    foto.write_bytes(b"x")
+    vistos = []
+
+    def handler(req):
+        if req.url.path.endswith("/oauth2/token"):
+            return httpx.Response(200, json={"access_token": "acc", "expires_in": 7200})
+        llamada = req.headers["X-EBAY-API-CALL-NAME"]
+        vistos.append(llamada)
+        return httpx.Response(200, text=_xml(llamada, "<Errors><LongMessage>Imagen no válida"
+                                             "</LongMessage></Errors>", "Failure"))
+
+    conv = Conversacion("ebay", "a|1", "a", extra={"anuncio": "1", "responder_a": "E"})
+    with _cli(handler) as cli, pytest.raises(ChatConectorError, match="Imagen no válida"):
+        _con().responder(cli, conv, "hola", [foto])
+    assert vistos == ["UploadSiteHostedPictures"]
+
+
+def test_servicio_adjuntos_solo_donde_se_puede(tmp_path):
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    cache.poner_conversaciones([_conv("w", "1")])
+    f = Falso("w", [_conv("w", "1")], hilo=[Mensaje("1", ENTRANTE, "hola", T0)])
+    with pytest.raises(service.ChatsError, match="archivos"):
+        service.enviar("w:1", "hola", confirmado=True, visto_hasta="1",
+                       adjuntos=[str(tmp_path / "x.jpg")], cache=cache, lista=[f])
+    assert f.enviados == []
+    assert service.admite_adjuntos(Conversacion("ebay", "a|1", "a"))
+    assert not service.admite_adjuntos(Conversacion("respondio", "1", "a"))
+
+
 def test_respondio_asignar_y_cerrar():
     vistos = []
     conv = Conversacion("respondio", "560076424", "Marc")

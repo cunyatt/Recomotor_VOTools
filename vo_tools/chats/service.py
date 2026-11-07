@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Callable
 
 import httpx
@@ -205,20 +206,34 @@ def cerrar(clave: str, *, confirmado: bool, cache: CacheChats | None = None,
     cache.guardar()
 
 
+# Tipos que se pueden ENVIAR por plataforma (lo mismo que ``Capacidades.adjuntos`` de
+# cada conector; aquí para que la pantalla lo sepa sin crear conectores).
+ADJUNTOS_ENVIABLES = {"ebay": ("imagen",)}
+
+
+def admite_adjuntos(conv: Conversacion | None) -> bool:
+    return bool(conv and ADJUNTOS_ENVIABLES.get(conv.plataforma))
+
+
 def enviar(clave: str, texto: str, *, confirmado: bool, visto_hasta: str,
-           forzar: bool = False, cache: CacheChats | None = None,
+           forzar: bool = False, adjuntos: list[str] | None = None,
+           cache: CacheChats | None = None,
            lista: list[ConectorChat] | None = None) -> Mensaje:
-    """``visto_hasta`` = id del último mensaje que tenía la pantalla al escribir."""
+    """``visto_hasta`` = id del último mensaje que tenía la pantalla al escribir;
+    ``adjuntos`` = rutas de ficheros del PC."""
     if not confirmado:
         raise ChatsError("Falta confirmar el envío.")
     texto = (texto or "").strip()
     if not texto:
-        raise ChatsError("El mensaje está vacío.")
+        raise ChatsError("El mensaje está vacío (eBay y WhatsApp piden texto).")
     cache = cache or CacheChats()
     conv = _conversacion(cache, clave)
     con = _conector(conv.plataforma, lista)
     if not con.capacidades.responder:
         raise ChatsError(f"{con.nombre} no permite responder desde aquí: ábrelo en su web.")
+    rutas = [Path(a) for a in adjuntos or []]
+    if rutas and not con.capacidades.adjuntos:
+        raise ChatsError(f"{con.nombre}: enviar archivos todavía no está disponible.")
     with httpx.Client(timeout=_TIMEOUT) as cli:
         mensajes = cache.poner_mensajes(clave, con.mensajes(cli, conv))
         otros = [] if forzar else respuestas_nuevas(mensajes, visto_hasta)
@@ -226,7 +241,8 @@ def enviar(clave: str, texto: str, *, confirmado: bool, visto_hasta: str,
             quien = otros[-1].autor or "Otra persona"
             raise YaRespondidaError(f"{quien} ya ha respondido en este chat: "
                                     f"«{otros[-1].texto[:120]}». Revisa antes de enviar.")
-        enviado = con.responder(cli, conv, texto)
+        enviado = (con.responder(cli, conv, texto, rutas) if rutas
+                   else con.responder(cli, conv, texto))
     mensajes = cache.poner_mensajes(clave, [enviado])
     _resumir(conv, mensajes)
     cache.guardar()
