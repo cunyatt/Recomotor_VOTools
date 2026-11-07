@@ -632,7 +632,8 @@ class ChatsWidget(QWidget):
         elif enlace.startswith("vo:"):
             # Pestaña «Presupuestos»: los del cliente en VO, con sus acciones.
             conv = self._conv_actual()
-            self._abrir_presupuestos().buscar(telefono_vo(telefono), conv.cliente if conv else "")
+            self._abrir_presupuestos().buscar(telefono_vo(telefono), conv.cliente if conv else "",
+                                              conv.clave if conv else "")
 
     def _hilo_cargado(self, clave: str, resultado) -> None:
         if clave != self.actual:

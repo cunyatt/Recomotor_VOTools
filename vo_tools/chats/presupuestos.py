@@ -69,6 +69,7 @@ class PresupuestosWidget(QWidget):
         super().__init__(parent)
         self.presupuestos: list[dict] = []
         self.telefono = ""
+        self.clave_conv = ""      # conversación de WhatsApp a la que se envía
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 8, 0, 0)
         cab = QHBoxLayout()
@@ -88,18 +89,24 @@ class PresupuestosWidget(QWidget):
         self.btn_checkout = Button("Copiar enlace del checkout", "secundario",
                                    lambda: self.copiar_checkout())
         self.btn_reactivar = Button("Reactivar", "secundario", lambda: self.reactivar())
-        self.btn_mensaje = Button("Copiar mensaje", "primario", lambda: self.copiar_mensaje())
+        self.btn_mensaje = Button("Copiar mensaje", "secundario", lambda: self.copiar_mensaje())
+        # 1) disponible + km + garantía, 2) fotos del ERP, 3) mensaje (07/11/2026).
+        self.btn_enviar = Button("Enviar último presupuesto", "primario",
+                                 lambda: self.enviar_ultimo())
         for b in (self.btn_abrir, self.btn_pdf, self.btn_checkout, self.btn_reactivar):
             acciones.addWidget(b)
         acciones.addStretch(1)
         acciones.addWidget(self.btn_mensaje)
+        acciones.addWidget(self.btn_enviar)
         lay.addLayout(acciones)
         self._botones()
 
     # --- Buscar -------------------------------------------------------------------
-    def buscar(self, telefono: str, cliente: str = "") -> None:
+    def buscar(self, telefono: str, cliente: str = "", clave_conv: str = "") -> None:
         if not telefono:
             return
+        if clave_conv:
+            self.clave_conv = clave_conv
         self.telefono = telefono
         self.titulo.setText(f"Presupuestos de {cliente or telefono} ({telefono})")
         self.info.mostrar("Buscando en VO…", "info")
@@ -134,6 +141,7 @@ class PresupuestosWidget(QWidget):
             b.setEnabled(p is not None)
         self.btn_checkout.setEnabled(bool(p and p.get("checkout_id")))
         self.btn_reactivar.setEnabled(bool(p and not p.get("es_venta")))
+        self.btn_enviar.setEnabled(bool(self.presupuestos and self.clave_conv))
 
     def abrir(self) -> None:
         p = self.seleccionado()
@@ -171,3 +179,14 @@ class PresupuestosWidget(QWidget):
             return
         run_in_thread(reactivar, p.get("id"),
                       on_ok=lambda _r: self.buscar(self.telefono), on_error=self._fallo)
+
+    def enviar_ultimo(self) -> None:
+        from vo_tools.chats import service
+        p = vp.ultimo(self.presupuestos)
+        if not p or not self.clave_conv:
+            return
+        self.btn_enviar.setEnabled(False)
+        self.info.mostrar(f"Enviando {p.get('numero')}…", "info")
+        run_in_thread(service.enviar_presupuesto, self.clave_conv, p, usuario_vo(),
+                      on_ok=lambda texto: (self.info.mostrar(texto, "ok"), self._botones()),
+                      on_error=lambda e: (self._fallo(e), self._botones()))

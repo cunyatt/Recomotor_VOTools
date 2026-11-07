@@ -372,3 +372,39 @@ def enviar(clave: str, texto: str, *, confirmado: bool, visto_hasta: str,
     _resumir(conv, mensajes)
     cache.guardar()
     return enviado
+
+
+# --- Enviar el presupuesto al cliente (pedido 07/11/2026) ---------------------------
+def enviar_presupuesto(clave: str, presupuesto: dict, atendido_por: str, *,
+                       cache: CacheChats | None = None,
+                       lista: list[ConectorChat] | None = None) -> str:
+    """Por orden: 1) disponible + km + garantía, 2) fotos de cada pieza (ERP, por
+    id_referencia_plataforma), 3) el mensaje predefinido de VO. Solo WhatsApp."""
+    import src.crm.vo_client as vc
+    from src.crm import vo_presupuestos as vp
+    from src.marketplaces.erp import client as erp
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    con = _conector(conv.plataforma, lista)
+    if not hasattr(con, "enviar_imagenes_url"):
+        raise ChatsError("Enviar presupuestos solo está disponible en WhatsApp.")
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        sesion = vc.SesionVO()
+        urls, kms = [], {}
+        for pz in presupuesto.get("piezas") or []:
+            ref = pz.get("id_referencia_plataforma")
+            if ref:
+                ficha = erp.ficha_por_id(sesion, cli, ref)
+                urls += ficha["imagenes"]
+                kms[str(ref)] = ficha["km"]
+        enviados = []
+        primero = vp.texto_disponible(presupuesto, kms)
+        if primero:
+            enviados.append(con.responder(cli, conv, primero))
+        con.enviar_imagenes_url(cli, conv, urls)
+        enviados.append(con.responder(cli, conv, vp.mensaje_predefinido(presupuesto,
+                                                                          atendido_por)))
+    mensajes = cache.poner_mensajes(clave, enviados)
+    _resumir(conv, mensajes)
+    cache.guardar()
+    return f"{presupuesto.get('numero')} enviado: {len(enviados)} mensaje(s) y {len(urls)} foto(s)."

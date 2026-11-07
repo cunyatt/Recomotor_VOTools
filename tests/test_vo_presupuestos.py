@@ -6,7 +6,8 @@ from src.crm import vo_presupuestos as vp
 P = {"id": 80180, "numero": "PVO-2627869", "fecha": "2026-08-14", "total": 85.2,
      "total_envio": 2, "total_iva": 105.51, "expirado": 0, "es_venta": False,
      "checkout_id": "UFZPLTI2Mjc4Njk=",
-     "piezas": [{"nombre": "intercooler BMW X5 (E70)", "tipo_garantia_id": 4}]}
+     "piezas": [{"nombre": "intercooler BMW X5 (E70)", "tipo_garantia_id": 4,
+                 "id_referencia_plataforma": 331342}]}
 
 # Texto que copió VO de verdad (07/11/2026) al pulsar el número del presupuesto.
 REAL = ("El presupuesto *PVO-2627869*, tiene un precio de 85.2€  + 2.00€ de transporte + IVA "
@@ -60,3 +61,47 @@ def test_pestana_presupuestos(qapp, monkeypatch):
     w.reactivar()
     assert llamadas[-1] == ("reactivar", (1,))
     w.close()
+
+
+def test_texto_disponible_y_garantia_mecanica():
+    intercooler = {"nombre": "intercooler", "tipo_garantia_id": 4, "id_referencia_plataforma": 1}
+    motor = {"nombre": "MOTOR COMPLETO", "tipo_garantia_id": 4, "id_referencia_plataforma": 2}
+    assert vp.texto_disponible({"piezas": [intercooler]}, {"1": 144544}) == (
+        "Hola, tenemos disponible la pieza *intercooler*. Garantía: 2 años.")
+    assert vp.texto_disponible({"piezas": [motor]}, {"2": 144544}) == (
+        "Hola, tenemos disponible la pieza *MOTOR COMPLETO*. Kilometraje: 144.544 km. "
+        "Garantía: 2 años o 40.000 km.")
+    assert vp.ultimo([{"created_at": "2026-01-01", "id": 1},
+                      {"created_at": "2026-05-01", "id": 2}])["id"] == 2
+
+
+def test_enviar_presupuesto_en_orden(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from src.chats import cache as ch
+    from src.chats.modelo import SALIENTE, Capacidades, Conversacion, Mensaje
+    from src.marketplaces.erp import client as erp
+    from vo_tools.chats import service
+    monkeypatch.setattr(erp, "ficha_por_id", lambda s, c, ref: {
+        "imagenes": ["https://prometeo-erp.s3.amazonaws.com/prod/imgs/a.jpeg"], "km": 1000})
+    monkeypatch.setattr("src.crm.vo_client.SesionVO", lambda: object())
+    orden = []
+    T = datetime(2026, 11, 7, tzinfo=timezone.utc)
+
+    class Rio:
+        clave, nombre = "respondio", "WhatsApp"
+        capacidades = Capacidades(True, True, "api")
+
+        def responder(self, cli, conv, texto):
+            orden.append(("texto", texto[:20]))
+            return Mensaje(f"local-{len(orden)}", SALIENTE, texto, T)
+
+        def enviar_imagenes_url(self, cli, conv, urls):
+            orden.append(("fotos", len(urls)))
+            return len(urls)
+
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    cache.poner_conversaciones([Conversacion("respondio", "1", "Marc", fecha_ultimo=T)])
+    texto = service.enviar_presupuesto("respondio:1", P, "marc", cache=cache, lista=[Rio()])
+    assert orden == [("texto", "Hola, tenemos dispon"), ("fotos", 1), ("texto", "El presupuesto *PVO-")]
+    assert "PVO-2627869" in texto and "1 foto" in texto

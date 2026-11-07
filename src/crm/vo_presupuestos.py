@@ -122,3 +122,39 @@ def mensaje_predefinido(p: dict, atendido_por: str) -> str:
             f"siguiente enlace: {url_checkout(p)}. Por favor, no olvides revisar las "
             f"condiciones antes de hacer la compra. {texto_garantia(p.get('piezas') or [])} "
             f"Le ha atendido *{nombre}*.")
+
+
+# --- Envío al cliente (pedido 07/11/2026): 1) disponible + km + garantía, 2) fotos del
+# ERP, 3) el mensaje predefinido. Texto 1 propuesto (pendiente de que el usuario lo fije).
+MECANICAS = ("motor", "cambio", "diferencial")   # 2 años o 40.000 km (usuario 07/11/2026)
+
+
+def es_mecanica(pieza: dict) -> bool:
+    nombre = str(pieza.get("nombre") or "").lower()
+    return any(m in nombre for m in MECANICAS)
+
+
+def garantia_pieza(pieza: dict) -> str:
+    if es_mecanica(pieza):
+        return "2 años o 40.000 km"
+    return {3: "1 año", 4: "2 años"}.get(pieza.get("tipo_garantia_id"), "")
+
+
+def texto_disponible(p: dict, kms: dict | None = None) -> str:
+    """``kms`` = {id_referencia_plataforma: km del vehículo en la ficha del ERP}; el
+    kilometraje solo se dice en las piezas mecánicas."""
+    partes = []
+    for pz in p.get("piezas") or []:
+        frase = f"tenemos disponible la pieza *{pz.get('nombre') or ''}*."
+        km = (kms or {}).get(str(pz.get("id_referencia_plataforma")))
+        if es_mecanica(pz) and km:
+            frase += f" Kilometraje: {int(km):,} km.".replace(",", ".")
+        if garantia_pieza(pz):
+            frase += f" Garantía: {garantia_pieza(pz)}."
+        partes.append(frase)
+    return ("Hola, " + " ".join(partes)) if partes else ""
+
+
+def ultimo(presupuestos: list[dict]) -> dict | None:
+    return max(presupuestos, key=lambda p: str(p.get("created_at") or p.get("fecha") or ""),
+               default=None)

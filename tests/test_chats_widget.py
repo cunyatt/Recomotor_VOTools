@@ -331,14 +331,15 @@ def test_telefono_se_copia_y_el_nombre_abre_vo(pantalla, monkeypatch):
         def __init__(self):
             super().__init__("p")
 
-        def buscar(self, texto, cliente=""):
-            buscados.append(texto)
+        def buscar(self, texto, cliente="", clave=""):
+            buscados.append((texto, clave))
 
     monkeypatch.setattr(vp_w, "PresupuestosWidget", PresFalso)
     pantalla._enlace_cabecera("vo:")
     assert pantalla.pestanas.currentIndex() == 2
     assert isinstance(pantalla.pestanas.widget(2), PresFalso)
-    assert buscados[-1] == "680873140" and abiertas == []
+    assert buscados[-1] == ("680873140", "respondio:2")
+    assert abiertas == []
     # eBay: sin teléfono, sin enlaces.
     pantalla.tabla.selectRow(1)
     assert "href=" not in pantalla.titulo.text()
