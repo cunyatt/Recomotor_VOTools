@@ -11,7 +11,7 @@ mientras lo prueba Marc. Se actualiza solo cada 5 minutos con la pantalla abiert
 
 | Plataforma | Cómo | Leer | Responder | Estado |
 |---|---|---|---|---|
-| eBay | Trading API (GetMyMessages + AddMemberMessageRTQ) | Sí | Sí | Lectura probada de verdad. Solo se ven las pendientes. |
+| eBay | Trading API (GetMyMessages + AddMemberMessageRTQ) | Sí | Sí | Lectura y envío probados de verdad. Solo se ven las pendientes. |
 | WhatsApp (respond.io) | Developer API v2 | Sí | Sí | Lectura probada de verdad (28 conversaciones abiertas del espacio VO). Envío sin probar. |
 | WhatsApp Web | Web oficial incrustada (pestaña) | — | — | Se usa como en Chrome. |
 
@@ -41,7 +41,7 @@ sin el JSON original de las API) y `whatsapp_web\` (sesión de WhatsApp Web).
 - eBay: se usa SOLO la Trading API (decisión 07/11/2026): la Commerce Message API REST daba datos
   parados (última conversación 01:16 UTC, sin una pregunta de las 16:32). Conversación = comprador +
   anuncio; texto sacado del HTML (`id="UserInputtedText"`); pendiente = último mensaje del comprador
-  sin `Replied`. Falta confirmar un envío real con `AddMemberMessageRTQ` desde VOTools.
+  sin `Replied`. Envío con `AddMemberMessageRTQ` confirmado de verdad desde VOTools.
 - Instalador: `VOTools.spec` excluye Qt WebEngine; para repartir el módulo con WhatsApp Web
   hay que quitarlo de `excludes` (el .exe crece).
 
