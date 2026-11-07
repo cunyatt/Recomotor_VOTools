@@ -19,6 +19,7 @@ from typing import Callable
 
 import httpx
 
+from src.chats import medios
 from src.chats.cache import CacheChats
 from src.chats.errores import SinCredencialesChatError
 from src.chats.modelo import SALIENTE, ConectorChat, Conversacion, Mensaje, ordenar
@@ -91,6 +92,7 @@ def actualizar(cache: CacheChats | None = None, *, ahora: datetime | None = None
                 cache.poner_conversaciones(nuevas)
             cache.ultima_consulta[con.clave] = ahora
     cache.guardar(ahora)
+    medios.purgar()
     return ResultadoActualizacion(ordenar(cache.conversaciones), errores, list(faltan or []))
 
 
@@ -117,6 +119,7 @@ def cargar_hilo(clave: str, cache: CacheChats | None = None,
     con = _conector(conv.plataforma, lista)
     with httpx.Client(timeout=_TIMEOUT) as cli:
         mensajes = cache.poner_mensajes(clave, con.mensajes(cli, conv))
+        medios.descargar_imagenes(cli, mensajes)   # miniaturas para pintarlas en el hilo
     _resumir(conv, mensajes)
     cache.guardar()
     return conv, mensajes
@@ -145,6 +148,61 @@ def respuestas_nuevas(mensajes: list[Mensaje], visto_hasta: str) -> list[Mensaje
     else:
         nuevos = mensajes if visto_hasta else []
     return [m for m in nuevos if m.direccion == SALIENTE]
+
+
+# --- Gestión (asignar / cerrar): solo plataformas que lo permiten (respond.io) ----
+
+def gestionable(conv: Conversacion | None) -> bool:
+    return bool(conv and conv.plataforma == "respondio")
+
+
+def agentes(plataforma: str = "respondio",
+            lista: list[ConectorChat] | None = None) -> list[tuple[str, str, str]]:
+    con = _conector(plataforma, lista)
+    if not hasattr(con, "agentes"):
+        raise ChatsError(f"{con.nombre} no tiene agentes que asignar.")
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        return con.agentes(cli)
+
+
+def asignar(clave: str, agente: tuple[str, str, str] | None, *, confirmado: bool,
+            cache: CacheChats | None = None,
+            lista: list[ConectorChat] | None = None) -> Conversacion:
+    """``agente`` = (id, nombre, equipo); None = quitar el asignado."""
+    if not confirmado:
+        raise ChatsError("Falta confirmar.")
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    con = _conector(conv.plataforma, lista)
+    if not hasattr(con, "asignar"):
+        raise ChatsError(f"{con.nombre} no permite asignar desde aquí.")
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        con.asignar(cli, conv, agente[0] if agente else None)
+    conv.extra.pop("asignado", None)
+    conv.extra.pop("equipo", None)
+    if agente:
+        conv.extra["asignado"] = agente[1]
+        if agente[2]:
+            conv.extra["equipo"] = agente[2]
+    cache.guardar()
+    return conv
+
+
+def cerrar(clave: str, *, confirmado: bool, cache: CacheChats | None = None,
+           lista: list[ConectorChat] | None = None) -> None:
+    if not confirmado:
+        raise ChatsError("Falta confirmar.")
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    con = _conector(conv.plataforma, lista)
+    if not hasattr(con, "cerrar"):
+        raise ChatsError(f"{con.nombre} no permite cerrar desde aquí.")
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        con.cerrar(cli, conv)
+    # Cerrada = fuera de la bandeja (con sus mensajes).
+    cache.conversaciones = [c for c in cache.conversaciones if c.clave != clave]
+    cache.mensajes.pop(clave, None)
+    cache.guardar()
 
 
 def enviar(clave: str, texto: str, *, confirmado: bool, visto_hasta: str,

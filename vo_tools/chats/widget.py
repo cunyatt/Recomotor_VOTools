@@ -14,12 +14,14 @@ from __future__ import annotations
 import html
 import webbrowser
 from datetime import datetime, timezone
+from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QHeaderView,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
@@ -31,7 +33,17 @@ from PySide6.QtWidgets import (
 )
 
 from src.chats.cache import CacheChats
-from src.chats.modelo import ENTRANTE, Conversacion, Mensaje, ordenar
+from src.chats.modelo import (
+    ARCHIVO,
+    AUDIO,
+    ENTRANTE,
+    IMAGEN,
+    VIDEO,
+    Adjunto,
+    Conversacion,
+    Mensaje,
+    ordenar,
+)
 from vo_tools import APP_NOMBRE
 from vo_tools.chats import service
 from vo_tools.errores import describir_error
@@ -129,6 +141,22 @@ def fila(c: Conversacion) -> tuple[list[str], str]:
     return [nombre_plataforma(c.plataforma), cliente, resumen, _hora(c.fecha_ultimo), estado], tono
 
 
+_ETIQUETA = {VIDEO: "▶ Reproducir vídeo", AUDIO: "🔊 Escuchar audio",
+             IMAGEN: "🖼 Ver imagen", ARCHIVO: "📎 Abrir archivo"}
+ANCHO_MINIATURA = 220
+
+
+def html_adjunto(a: Adjunto) -> str:
+    """Imagen descargada = miniatura (clic: tamaño completo); vídeo, audio y el resto =
+    enlace que abre el navegador / reproductor del PC."""
+    url = html.escape(a.url, quote=True)
+    if a.tipo == IMAGEN and a.local and Path(a.local).exists():
+        src = html.escape(QUrl.fromLocalFile(a.local).toString(), quote=True)
+        return f"<a href='{url}'><img src='{src}' width='{ANCHO_MINIATURA}'></a>"
+    nombre = f" ({html.escape(a.nombre)})" if a.nombre and a.tipo == ARCHIVO else ""
+    return f"<a href='{url}'>{_ETIQUETA.get(a.tipo, _ETIQUETA[ARCHIVO])}{nombre}</a>"
+
+
 def html_hilo(mensajes: list[Mensaje]) -> str:
     """Burbujas sencillas: cliente a la izquierda, nosotros a la derecha."""
     suave = theme.color("texto_suave").name()
@@ -140,12 +168,13 @@ def html_hilo(mensajes: list[Mensaje]) -> str:
         fondo = theme.color("ok_fondo" if nuestro else "superficie_alt").name()
         alinear = "right" if nuestro else "left"
         quien = html.escape(m.autor or ("Nosotros" if nuestro else "Cliente"))
-        texto = html.escape(m.texto).replace("\n", "<br>")
+        cuerpo = [html.escape(m.texto).replace("\n", "<br>")] if m.texto else []
+        cuerpo += [html_adjunto(a) for a in m.adjuntos]
         partes.append(
             f"<table width='100%' cellspacing='0' cellpadding='0'><tr><td align='{alinear}'>"
             f"<table cellpadding='8' style='background:{fondo}; margin:4px 0'><tr><td>"
             f"<span style='color:{suave}; font-size:11px'>{quien} · {_hora(m.fecha)}</span>"
-            f"<br>{texto}</td></tr></table></td></tr></table>")
+            f"<br>{'<br>'.join(cuerpo)}</td></tr></table></td></tr></table>")
     return "".join(partes)
 
 
@@ -164,6 +193,7 @@ class ChatsWidget(QWidget):
         self.borradores: dict[str, str] = {}
         self._actualizando = False
         self._enviando = False
+        self._gestionando = False
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 24, 28, 24)
@@ -244,6 +274,12 @@ class ChatsWidget(QWidget):
         botones = QHBoxLayout()
         self.btn_portal = Button("Abrir en su web", "secundario", lambda: self.abrir_portal())
         botones.addWidget(self.btn_portal)
+        # respond.io: asignar a otra persona del equipo y cerrar (pedido 07/11/2026).
+        self.btn_asignar = Button("Asignar…", "secundario", lambda: self.pedir_agentes())
+        self.btn_cerrar = Button("Cerrar conversación", "secundario",
+                                 lambda: self.cerrar_conversacion())
+        botones.addWidget(self.btn_asignar)
+        botones.addWidget(self.btn_cerrar)
         botones.addStretch(1)
         self.btn_enviar = Button("Enviar", "primario", lambda: self.enviar())
         botones.addWidget(self.btn_enviar)
@@ -403,6 +439,83 @@ class ChatsWidget(QWidget):
         if clave == self.actual:
             self.info.mostrar(describir_error(exc), "error")
 
+    # --- Asignar / cerrar (respond.io) ----------------------------------------
+    def pedir_agentes(self) -> None:
+        conv = self._conv_actual()
+        if not service.gestionable(conv) or self._gestionando:
+            return
+        self._gestionando = True
+        self._botones()
+        run_in_thread(service.agentes, conv.plataforma,
+                      on_ok=lambda ags, k=conv.clave: self._elegir_agente(k, ags),
+                      on_error=self._fallo_gestion)
+
+    def _elegir_agente(self, clave: str, agentes: list[tuple[str, str, str]]) -> None:
+        self._gestionando = False
+        self._botones()
+        conv = self.cache.conversacion(clave)
+        if conv is None or clave != self.actual:
+            return
+        opciones = [f"{eq} · {nombre}" if eq else nombre for _, nombre, eq in agentes]
+        opciones.append(SIN_ASIGNAR)
+        elegido, ok = QInputDialog.getItem(
+            self, "Asignar conversación",
+            f"¿A quién se asigna {conv.cliente}?"
+            + (f"\n(ahora: {conv.extra['asignado']})" if conv.extra.get("asignado") else ""),
+            opciones, 0, False)
+        if not ok:
+            return
+        agente = None if elegido == SIN_ASIGNAR else agentes[opciones.index(elegido)]
+        texto = f"a {agente[1]}" if agente else "a nadie (quitar el asignado)"
+        if not components.confirmar(self, "Asignar conversación",
+                                    f"Se asignará {conv.cliente} {texto} en respond.io."):
+            return
+        self._gestionando = True
+        self._botones()
+        run_in_thread(service.asignar, clave, agente, confirmado=True, cache=self.cache,
+                      on_ok=lambda c: self._gestion_hecha(f"Asignada {texto}."),
+                      on_error=self._fallo_gestion)
+
+    def cerrar_conversacion(self) -> None:
+        conv = self._conv_actual()
+        if not service.gestionable(conv) or self._gestionando:
+            return
+        if not components.confirmar(self, "Cerrar conversación",
+                                    f"Se cerrará la conversación con {conv.cliente} en "
+                                    "respond.io y saldrá de la bandeja."):
+            return
+        self._gestionando = True
+        self._botones()
+        run_in_thread(service.cerrar, conv.clave, confirmado=True, cache=self.cache,
+                      on_ok=lambda _r: self._gestion_hecha("Conversación cerrada.",
+                                                           cerrada=True),
+                      on_error=self._fallo_gestion)
+
+    def _gestion_hecha(self, texto: str, cerrada: bool = False) -> None:
+        self._gestionando = False
+        self.conversaciones = ordenar(self.cache.conversaciones)
+        if cerrada:
+            self.actual = None
+            self.mensajes, self.visto_hasta = [], ""
+            self.titulo.setText("Elige una conversación")
+            self.detalle.setText("")
+            self.hilo.clear()
+        self._poner_equipos(self.f_equipo.currentText())
+        self._pintar_lista()
+        conv = self._conv_actual()
+        if conv is not None and conv.extra.get("asignado"):
+            equipo = f" ({conv.extra['equipo']})" if conv.extra.get("equipo") else ""
+            self.detalle.setText("  ·  ".join(x for x in (
+                conv.referencia, conv.estado_plataforma,
+                f"Asignado a {conv.extra['asignado']}{equipo}") if x))
+        self._botones()
+        self.info.mostrar(texto, "ok")
+
+    def _fallo_gestion(self, exc: BaseException) -> None:
+        self._gestionando = False
+        self._botones()
+        self.info.mostrar(f"No se ha podido: {describir_error(exc)}", "error")
+
     def abrir_portal(self) -> None:
         conv = self._conv_actual()
         if conv and conv.url_portal:
@@ -417,6 +530,10 @@ class ChatsWidget(QWidget):
     def _botones(self) -> None:
         conv = self._conv_actual()
         self.btn_portal.setEnabled(bool(conv and conv.url_portal))
+        gestionable = service.gestionable(conv)
+        for b in (self.btn_asignar, self.btn_cerrar):
+            b.setVisible(gestionable)
+            b.setEnabled(gestionable and not self._gestionando)
         listo = bool(conv and self.mensajes and self.respuesta.toPlainText().strip()
                      and not self._enviando)
         self.btn_enviar.setEnabled(listo)

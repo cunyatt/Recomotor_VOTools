@@ -24,6 +24,137 @@ def _cli(handler):
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
+@pytest.fixture(autouse=True)
+def _medios_en_tmp(monkeypatch, tmp_path):
+    """Las imágenes de los chats nunca van a la carpeta real en las pruebas."""
+    from src.chats import medios
+    monkeypatch.setattr(medios, "appdata_dir", lambda: tmp_path)
+
+
+def test_respondio_adjuntos_como_la_api_real():
+    """Forma vista 07/11/2026: attachment{type, url, fileName, mimeType, size, ext}."""
+    from src.chats.respondio import _adjuntos, _texto
+    msg = {"type": "attachment", "attachment": {"type": "audio", "url": "https://cdn.chatapi.net/a",
+                                                "fileName": "nota.ogg", "mimeType": "audio/ogg"}}
+    (a,) = _adjuntos(msg)
+    assert (a.tipo, a.url, a.nombre) == ("audio", "https://cdn.chatapi.net/a", "nota.ogg")
+    assert _texto(msg) == "[audio]"
+    video = {"type": "attachment", "attachment": {"type": "file", "url": "https://x/v.mp4",
+                                                  "mimeType": "video/mp4"}}
+    assert _adjuntos(video)[0].tipo == "video"
+    assert _adjuntos({"type": "text", "text": "hola"}) == []
+
+
+def test_tipo_adjunto():
+    from src.chats.modelo import tipo_adjunto
+    assert tipo_adjunto("image") == "imagen"
+    assert tipo_adjunto("", "https://i.ebayimg.com/x/foto.JPG?set=1") == "imagen"
+    assert tipo_adjunto("", "clip.mov") == "video" and tipo_adjunto("", "", "audio/mpeg") == "audio"
+    assert tipo_adjunto("", "factura.pdf") == "archivo"
+
+
+def test_descargar_imagenes_solo_https_imagen_y_reutiliza(tmp_path):
+    from src.chats import medios
+    from src.chats.modelo import Adjunto
+    pedidas = []
+
+    def handler(req):
+        pedidas.append(str(req.url))
+        if "noimg" in str(req.url):
+            return httpx.Response(200, headers={"content-type": "text/html"}, content=b"<html>")
+        return httpx.Response(200, headers={"content-type": "image/jpeg"}, content=b"\xff\xd8JPG")
+
+    m = Mensaje("1", ENTRANTE, "", T0, adjuntos=[
+        Adjunto("imagen", "https://cdn.chatapi.net/foto"), Adjunto("imagen", "http://inseguro/x"),
+        Adjunto("imagen", "https://cdn.chatapi.net/noimg"), Adjunto("video", "https://x/v.mp4")])
+    with _cli(handler) as cli:
+        medios.descargar_imagenes(cli, [m], base=tmp_path)
+        assert m.adjuntos[0].local.endswith(".jpg")
+        assert not m.adjuntos[1].local and not m.adjuntos[2].local and not m.adjuntos[3].local
+        otro = Mensaje("2", ENTRANTE, "", T0, adjuntos=[Adjunto("imagen", "https://cdn.chatapi.net/foto")])
+        medios.descargar_imagenes(cli, [otro], base=tmp_path)
+    assert otro.adjuntos[0].local == m.adjuntos[0].local
+    assert pedidas.count("https://cdn.chatapi.net/foto") == 1      # ya descargada: no se repite
+    assert not any(u.startswith("http://") for u in pedidas)        # nada sin HTTPS
+
+
+def test_ebay_adjuntos_de_message_media():
+    vistos = []
+    recibidos = [_cab("1", "cuny-53", 0, externo="E1")]
+
+    def handler(req):
+        if req.url.path.endswith("/oauth2/token"):
+            return httpx.Response(200, json={"access_token": "acc", "expires_in": 7200})
+        cuerpo = req.content.decode()
+        if "ReturnMessages" in cuerpo:
+            det = _detalle("1", "Mira la foto").replace(
+                "</Message>", "<MessageMedia><MediaName>foto.jpg</MediaName><MediaURL>"
+                "https://i.ebayimg.com/foto.jpg</MediaURL></MessageMedia></Message>")
+            return httpx.Response(200, text=_xml("GetMyMessages", f"<Messages>{det}</Messages>"))
+        lista = recibidos if "<FolderID>0</FolderID>" in cuerpo else []
+        return httpx.Response(200, text=_xml("GetMyMessages", "<Messages>" + "".join(lista)
+                                             + "</Messages>"))
+    conv = Conversacion("ebay", "cuny-53|880076379067", "cuny-53", extra={"anuncio": "880076379067"})
+    with _cli(handler) as cli:
+        (m,) = _con().mensajes(cli, conv)
+    assert m.texto == "Mira la foto"
+    assert [(a.tipo, a.url) for a in m.adjuntos] == [("imagen", "https://i.ebayimg.com/foto.jpg")]
+
+
+def test_respondio_asignar_y_cerrar():
+    vistos = []
+    conv = Conversacion("respondio", "560076424", "Marc")
+    with _cli(_rio_handler(vistos)) as cli:
+        con = _rio()
+        agentes = con.agentes(cli)
+        con.asignar(cli, conv, "7")
+        con.asignar(cli, conv, None)
+        con.cerrar(cli, conv)
+    assert agentes[0] == ("7", "Gerard Palau", "Atención Cliente VO")   # con equipo primero
+    assert agentes[-1] == ("8", "Sin Equipo", "")
+    escrituras = [(p, b) for (met, p, _q, b) in vistos if met == "POST"]
+    assert escrituras == [
+        ("/v2/contact/id:560076424/conversation/assignee", {"assignee": 7}),
+        ("/v2/contact/id:560076424/conversation/assignee", {"assignee": None}),
+        ("/v2/contact/id:560076424/conversation/status", {"status": "close"})]
+
+
+def test_servicio_asignar_y_cerrar_actualizan_la_cache(tmp_path):
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    conv = Conversacion("respondio", "560076424", "Marc", fecha_ultimo=T0,
+                        extra={"asignado": "Ana", "equipo": "Logistica"})
+    cache.poner_conversaciones([conv])
+    cache.poner_mensajes(conv.clave, [Mensaje("1", ENTRANTE, "hola", T0)])
+
+    class ConGestion:
+        clave, nombre = "respondio", "WhatsApp"
+        capacidades = Capacidades(True, True, "api")
+
+        def __init__(self):
+            self.hecho = []
+
+        def asignar(self, cli, c, agente_id):
+            self.hecho.append(("asignar", c.id_externo, agente_id))
+
+        def cerrar(self, cli, c):
+            self.hecho.append(("cerrar", c.id_externo))
+
+    g = ConGestion()
+    with pytest.raises(service.ChatsError):
+        service.asignar(conv.clave, ("7", "Gerard", ""), confirmado=False, cache=cache, lista=[g])
+    c = service.asignar(conv.clave, ("7", "Gerard Palau", "Recambios"), confirmado=True,
+                        cache=cache, lista=[g])
+    assert c.extra == {"asignado": "Gerard Palau", "equipo": "Recambios"}
+    service.asignar(conv.clave, None, confirmado=True, cache=cache, lista=[g])
+    assert "asignado" not in c.extra and "equipo" not in c.extra
+    service.cerrar(conv.clave, confirmado=True, cache=cache, lista=[g])
+    assert cache.conversacion(conv.clave) is None and conv.clave not in cache.mensajes
+    assert g.hecho == [("asignar", "560076424", "7"), ("asignar", "560076424", None),
+                       ("cerrar", "560076424")]
+    assert service.gestionable(conv) and not service.gestionable(
+        Conversacion("ebay", "a|1", "a"))
+
+
 # --- eBay (solo Trading API) ----------------------------------------------------
 
 def _cab(mid, comprador, minutos, carpeta="0", item="880076379067", externo="",
@@ -222,6 +353,8 @@ def _rio_handler(vistos, contactos=(), canales=None, mensajes=(), estados=None):
                 {"id": 8, "firstName": "Sin", "lastName": "Equipo", "team": None}]})
         if p.endswith("/message"):
             return httpx.Response(200, json={"messageId": 555})
+        if p.endswith("/conversation/assignee") or p.endswith("/conversation/status"):
+            return httpx.Response(200, json={"contactId": int(p.split("id:")[1].split("/")[0])})
         return httpx.Response(404)
     return handler
 
@@ -273,7 +406,8 @@ def test_respondio_hilo_orden_autor_y_fecha_sin_status():
     assert [m.id_externo for m in hilo] == ["10", "20", "30", "40"]
     assert hilo[0].fecha == T0 + timedelta(seconds=60)    # ms → s
     assert hilo[1].fecha == hilo[0].fecha                  # sin status: la del anterior
-    assert hilo[1].texto.startswith("[image]")
+    assert hilo[1].texto == "" and hilo[1].adjuntos[0].tipo == "imagen"
+    assert hilo[1].adjuntos[0].url == "u"
     assert hilo[2].autor == "Gerard Palau" and hilo[3].autor == "Agente IA"
     assert [m.direccion for m in hilo] == [ENTRANTE, ENTRANTE, SALIENTE, SALIENTE]
 

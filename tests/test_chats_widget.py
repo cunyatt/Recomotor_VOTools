@@ -38,6 +38,47 @@ def test_ebay_respondida_desaparece_salvo_la_abierta():
     assert w.oculta(CONVS[0]) and not w.oculta(CONVS[2])   # WhatsApp respondida: se ve
 
 
+@pytest.fixture(autouse=True)
+def _medios_en_tmp(monkeypatch, tmp_path):
+    from src.chats import medios
+    monkeypatch.setattr(medios, "appdata_dir", lambda: tmp_path)
+
+
+def test_html_de_adjuntos(tmp_path):
+    from src.chats.modelo import Adjunto
+    foto = tmp_path / "f.jpg"
+    foto.write_bytes(b"x")
+    m = Mensaje("1", ENTRANTE, "", T0, adjuntos=[
+        Adjunto("imagen", "https://cdn/f", local=str(foto)), Adjunto("imagen", "https://cdn/g"),
+        Adjunto("video", "https://cdn/v.mp4"), Adjunto("audio", "https://cdn/a.ogg"),
+        Adjunto("archivo", "https://cdn/x.pdf", "factura <1>.pdf")])
+    html = w.html_hilo([m])
+    assert "<img src='file:///" in html and "href='https://cdn/f'" in html   # miniatura + clic
+    assert "Ver imagen" in html                                              # sin descargar
+    assert "Reproducir vídeo" in html and "Escuchar audio" in html
+    assert "factura &lt;1&gt;.pdf" in html
+
+
+def test_botones_de_gestion_solo_en_whatsapp(pantalla, monkeypatch):
+    monkeypatch.setattr(w, "run_in_thread", lambda *a, **k: None)
+    pantalla.tabla.selectRow(0)                     # respondio:2
+    assert not pantalla.btn_asignar.isHidden() and pantalla.btn_cerrar.isEnabled()
+    pantalla.tabla.selectRow(1)                     # ebay:4
+    assert pantalla.btn_asignar.isHidden() and pantalla.btn_cerrar.isHidden()
+
+
+def test_cerrar_pide_confirmacion(pantalla, monkeypatch):
+    llamadas = []
+    monkeypatch.setattr(w, "run_in_thread", lambda *a, **k: llamadas.append(a[0].__name__))
+    pantalla.tabla.selectRow(0)
+    monkeypatch.setattr(w.components, "confirmar", lambda *a: False)
+    pantalla.cerrar_conversacion()
+    assert "cerrar" not in llamadas
+    monkeypatch.setattr(w.components, "confirmar", lambda *a: True)
+    pantalla.cerrar_conversacion()
+    assert llamadas[-1] == "cerrar"
+
+
 def test_fila_y_html_escapan():
     datos, tono = w.fila(_c("ebay", "1", 0, ENTRANTE, texto="a" * 100))
     assert datos[0] == "eBay" and datos[4] == "Pendiente" and tono == "aviso"
