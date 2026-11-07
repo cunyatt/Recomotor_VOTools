@@ -79,11 +79,11 @@ def test_si_workspace_no_deja_compartir_se_explica(tmp_path):
     assert json.loads((tmp_path / "reg.json").read_text())["pendientes"]
 
 
-def test_limpiar_borra_solo_lo_de_mas_de_un_dia(tmp_path):
+def test_limpiar_borra_lo_de_mas_de_2_horas(tmp_path):
     reg = tmp_path / "reg.json"
     reg.write_text(json.dumps({"pendientes": [
-        {"id": "viejo", "subido": (T0 - timedelta(hours=25)).isoformat()},
-        {"id": "nuevo", "subido": (T0 - timedelta(hours=2)).isoformat()}]}))
+        {"id": "viejo", "subido": (T0 - timedelta(hours=2, minutes=1)).isoformat()},
+        {"id": "nuevo", "subido": (T0 - timedelta(hours=1, minutes=59)).isoformat()}]}))
     vistos = []
     with _drive_handler(vistos) as cli:
         assert dr.DriveTemporal(SesionFalsa(), registro=reg).limpiar(cli, ahora=T0) == 1
