@@ -10,6 +10,7 @@ import pytest
 import src.marketplaces.ebay.client as eb
 from src.chats import cache as ch
 from src.chats import ebay as ce
+from src.chats import ebay_trading as et
 from src.chats import respondio as cr
 from src.chats.errores import ChatConectorError, SinCredencialesChatError
 from src.chats.modelo import ENTRANTE, SALIENTE, Capacidades, Conversacion, Mensaje
@@ -23,283 +24,155 @@ def _cli(handler):
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-# --- eBay -----------------------------------------------------------------------
+# --- eBay (solo Trading API) ----------------------------------------------------
 
-def _intercambio(mid="6566262590019", item="880076379067", remitente="cuny-53",
-                 cuerpo="Hola, ¿tenéis disponible la pieza?", estado="Unanswered",
-                 respuestas=(), creada="2026-11-07T16:32:44.000Z",
-                 modificada="2026-11-07T16:32:45.000Z"):
-    """Forma real de GetMemberMessages (capturada 07/11/2026)."""
-    resp = "".join(f"<Response>{r}</Response>" for r in respuestas)
-    return (f"<MemberMessageExchange><Item><ItemID>{item}</ItemID><ListingDetails>"
-            f"<ViewItemURL>https://www.ebay.es/itm/x/{item}</ViewItemURL></ListingDetails>"
-            f"<Title>9855144580 CAPOT OPEL CORSA F</Title></Item><Question>"
-            f"<MessageType>AskSellerQuestion</MessageType><SenderID>{remitente}</SenderID>"
-            f"<RecipientID>{YO}</RecipientID><Body>{cuerpo}</Body><MessageID>{mid}</MessageID>"
-            f"</Question>{resp}<MessageStatus>{estado}</MessageStatus>"
-            f"<CreationDate>{creada}</CreationDate><LastModifiedDate>{modificada}"
-            f"</LastModifiedDate></MemberMessageExchange>")
-
-
-def _trading(intercambios=(), ack="Success"):
-    return ('<?xml version="1.0" encoding="UTF-8"?><GetMemberMessagesResponse '
-            'xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>' + ack + "</Ack><MemberMessage>"
-            + "".join(intercambios) + "</MemberMessage><HasMoreItems>false</HasMoreItems>"
-            "</GetMemberMessagesResponse>")
+def _cab(mid, comprador, minutos, carpeta="0", item="880076379067", externo="",
+         replied="false", tipo="AskSellerQuestion", remitente=None):
+    """Cabecera de GetMyMessages con la forma real (vista 07/11/2026)."""
+    fecha = (T0 + timedelta(minutes=minutos)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    emisor = remitente or (comprador if carpeta == "0" else YO)
+    return (f"<Message><Sender>{emisor}</Sender><RecipientUserID>"
+            f"{YO if carpeta == '0' else comprador}</RecipientUserID>"
+            f"<SendToName>{YO if carpeta == '0' else comprador}</SendToName>"
+            f"<MessageID>{mid}</MessageID><ExternalMessageID>{externo or 'x' + mid}"
+            f"</ExternalMessageID><ItemID>{item}</ItemID><ItemTitle>CAPOT OPEL CORSA F"
+            f"</ItemTitle><ReceiveDate>{fecha}</ReceiveDate><MessageType>{tipo}</MessageType>"
+            f"<Replied>{replied}</Replied><ResponseDetails><ResponseEnabled>true"
+            f"</ResponseEnabled></ResponseDetails><Folder><FolderID>{carpeta}</FolderID>"
+            f"</Folder></Message>")
 
 
-def _ebay_handler(vistos, convs=None, mensajes=None, enviado=None, intercambios=(),
-                  por_anuncio=None):
+def _detalle(mid, texto):
+    html = (f'<html><body><table><tr><td><div id="UserInputtedText"><p>{texto}</p></div>'
+            f'</td></tr></table><p>Plantilla de eBay</p></body></html>')
+    from xml.sax.saxutils import escape as esc
+    return f"<Message><MessageID>{mid}</MessageID><Text>{esc(html)}</Text></Message>"
+
+
+def _xml(nombre, cuerpo="", ack="Success"):
+    return (f'<?xml version="1.0" encoding="UTF-8"?><{nombre}Response '
+            f'xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>{ack}</Ack>{cuerpo}'
+            f"</{nombre}Response>")
+
+
+def _ebay_handler(vistos, recibidos=(), enviados=(), textos=None, falla_rtq=False):
+    textos = textos or {}
+
     def handler(req):
         if req.url.path.endswith("/oauth2/token"):
             return httpx.Response(200, json={"access_token": "acc", "expires_in": 7200})
-        if req.url.path == "/ws/api.dll":
-            assert req.headers["X-EBAY-API-IAF-TOKEN"] == "acc"
-            llamada = req.headers["X-EBAY-API-CALL-NAME"]
-            vistos.append(("XML", llamada, req.content.decode()))
-            if llamada == "AddMemberMessageRTQ":
-                return httpx.Response(200, text='<AddMemberMessageRTQResponse xmlns="urn:ebay:'
-                                                'apis:eBLBaseComponents"><Ack>Success</Ack>'
-                                                '</AddMemberMessageRTQResponse>')
-            return httpx.Response(200, text=_trading(intercambios))
-        assert req.headers["Authorization"] == "Bearer acc"
-        if "reference_id" in req.url.params:
-            vistos.append(("GET-ref", req.url.path, dict(req.url.params), None))
-            return httpx.Response(200, json={"total": len(por_anuncio or []),
-                                             "conversations": por_anuncio or []})
-        vistos.append((req.method, req.url.path, dict(req.url.params),
-                       json.loads(req.content) if req.content else None))
-        if req.url.path.endswith("/commerce/message/v1/conversation"):
-            offset = int(req.url.params["offset"])
-            pagina = (convs or [])[offset:offset + 50]
-            return httpx.Response(200, json={"total": len(convs or []), "conversations": pagina})
-        if "/commerce/message/v1/conversation/" in req.url.path:
-            return httpx.Response(200, json={"total": len(mensajes or []),
-                                             "messages": mensajes or []})
-        if req.url.path.endswith("/send_message"):
-            return httpx.Response(201, json=enviado or {})
-        if req.url.path.endswith("/update_conversation"):
-            return httpx.Response(204)
-        return httpx.Response(404)
+        assert req.url.path == "/ws/api.dll" and req.headers["X-EBAY-API-IAF-TOKEN"] == "acc"
+        llamada, cuerpo = req.headers["X-EBAY-API-CALL-NAME"], req.content.decode()
+        vistos.append((llamada, cuerpo))
+        if llamada == "AddMemberMessageRTQ":
+            if falla_rtq:
+                return httpx.Response(200, text=_xml(llamada, "<Errors><LongMessage>No se "
+                                                     "puede responder</LongMessage></Errors>",
+                                                     "Failure"))
+            return httpx.Response(200, text=_xml(llamada))
+        if "<DetailLevel>ReturnMessages" in cuerpo:
+            import re
+            ids = re.findall(r"<MessageID>(.*?)</MessageID>", cuerpo)
+            return httpx.Response(200, text=_xml("GetMyMessages", "<Messages>" + "".join(
+                _detalle(i, textos.get(i, "")) for i in ids) + "</Messages>"))
+        lista = recibidos if "<FolderID>0</FolderID>" in cuerpo else enviados
+        return httpx.Response(200, text=_xml("GetMyMessages",
+                                             "<Messages>" + "".join(lista) + "</Messages>"))
     return handler
 
 
-def _conv_ebay(id_, emisor, receptor, minutos=0, unread=0, ref="123456"):
-    return {"conversationId": id_, "conversationStatus": "ACTIVE", "unreadCount": unread,
-            "referenceId": ref, "referenceType": "LISTING",
-            "createdDate": "2026-11-01T08:00:00.000Z",
-            "latestMessage": {"messageId": f"m-{id_}", "messageBody": "¿Tiene garantía?",
-                              "senderUsername": emisor, "recipientUsername": receptor,
-                              "createdDate": (T0 + timedelta(minutes=minutos)).strftime(
-                                  "%Y-%m-%dT%H:%M:%S.000Z"), "readStatus": unread == 0}}
+def _con():
+    return ce.ConectorEbay(eb.SesionEbay(("app", "cert-SECRETO", "ref-SECRETO")))
 
 
-@pytest.fixture
-def sin_cred_ebay(monkeypatch, tmp_path):
-    monkeypatch.setattr(ce, "appdata_dir", lambda: tmp_path)
-    monkeypatch.setattr(ce.ConectorEbay, "_deducido", "")
+def test_texto_de_html_saca_solo_lo_escrito():
+    html = ('<html><p>cabecera</p><div id="UserInputtedText">Hola,<br>¿tenéis'
+            ' &amp; la <b>pieza</b>?<div>Gracias</div></div><p>pie</p></html>')
+    assert et.texto_de_html(html) == "Hola,\n¿tenéis & la pieza?\nGracias"
+    assert et.texto_de_html("<html>sin marca</html>") == ""
 
 
-def test_ebay_usuario_deducido_vale_para_el_siguiente_conector(sin_cred_ebay):
-    convs = [_conv_ebay("c1", "comprador1", YO, unread=1), _conv_ebay("c2", YO, "comprador2")]
-    with _cli(_ebay_handler([], convs=convs)) as cli:
-        ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref"))).conversaciones(cli, None)
-    # Cada hilo abre un conector nuevo: debe saber quién somos (fallo visto 07/11/2026).
-    otro = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")))
-    assert otro.usuario == YO
-
-
-def test_ebay_una_sola_conversacion_deduce_por_el_sin_leer_del_hilo(sin_cred_ebay):
-    with _cli(_ebay_handler([], convs=[_conv_ebay("c1", "comprador1", YO)])) as cli:
-        con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")))
-        con.conversaciones(cli, None)
-    assert con.usuario == ""   # empate: no se adivina
-    mensajes = [{"messageId": "1", "senderUsername": "comprador1", "recipientUsername": YO,
-                 "readStatus": False, "messageBody": "hola",
-                 "createdDate": "2026-11-07T10:00:00.000Z"},
-                {"messageId": "0", "senderUsername": YO, "recipientUsername": "comprador1",
-                 "readStatus": True, "messageBody": "buenas",
-                 "createdDate": "2026-11-07T09:00:00.000Z"}]
-    with _cli(_ebay_handler([], mensajes=mensajes)) as cli:
-        hilo = con.mensajes(cli, Conversacion("ebay", "c1", "comprador1"))
-    assert con.usuario == YO and [m.direccion for m in hilo] == [SALIENTE, ENTRANTE]
-
-
-def test_ebay_lista_deduce_usuario_y_direccion(sin_cred_ebay):
+def test_ebay_agrupa_por_comprador_y_anuncio_y_marca_pendientes():
+    """Caso real 07/11/2026: la pregunta de cuny-53 (16:32) sale como pendiente."""
     vistos = []
-    convs = [_conv_ebay("c1", "comprador1", YO, unread=1),
-             _conv_ebay("c2", YO, "comprador2", minutos=5),
-             _conv_ebay("c3", "comprador3", YO, minutos=9)]
-    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert-SECRETO", "ref-SECRETO")))
-    with _cli(_ebay_handler(vistos, convs=convs)) as cli:
-        salida = con.conversaciones(cli, T0)
-    assert con.usuario == YO
-    assert vistos[0][2]["conversation_type"] == "FROM_MEMBERS"
-    assert vistos[0][2]["start_time"] == "2026-11-07T10:00:00.000Z"
-    por_id = {c.id_externo: c for c in salida}
-    assert por_id["c1"].pendiente and por_id["c1"].cliente == "comprador1"
-    assert por_id["c2"].ultima_direccion == SALIENTE and por_id["c2"].cliente == "comprador2"
-    assert por_id["c1"].url_portal == "https://www.ebay.es/itm/123456"
-    assert por_id["c1"].referencia == "Anuncio 123456" and por_id["c1"].no_leidos == 1
+    recibidos = [_cab("1", "cuny-53", 400, externo="6566262590019"),            # pendiente
+                 _cab("2", "hans", 10, item="111", replied="true"),           # ya respondida
+                 _cab("3", "eBay", 20, remitente="eBay"),                     # aviso: fuera
+                 _cab("4", "marie", 30, item="222")]
+    enviados = [_cab("5", "marie", 40, carpeta="1", item="222")]              # le contestamos
+    textos = {"1": "Hola, tenéis disponible la pieza?", "2": "¿Envío?", "5": "Sí, hoy"}
+    with _cli(_ebay_handler(vistos, recibidos, enviados, textos)) as cli:
+        salida = {c.id_externo: c for c in _con().conversaciones(cli, T0)}
+    assert set(salida) == {"cuny-53|880076379067", "hans|111", "marie|222"}
+    marc = salida["cuny-53|880076379067"]
+    assert marc.pendiente and marc.ultimo_texto == "Hola, tenéis disponible la pieza?"
+    assert marc.extra["responder_a"] == "6566262590019"
+    assert marc.referencia == "Anuncio 880076379067 · CAPOT OPEL CORSA F"
+    assert marc.url_portal == "https://www.ebay.es/itm/880076379067"
+    assert not salida["hans|111"].pendiente              # Replied = true
+    assert not salida["marie|222"].pendiente and salida["marie|222"].ultimo_texto == "Sí, hoy"
+    cabeceras = [c for n, c in vistos if "ReturnHeaders" in c]
+    assert len(cabeceras) == 2 and all("<StartTime>2026-11-07T10:00:00.000Z" in c
+                                       for c in cabeceras)
 
 
-def test_ebay_hilo_ordenado_y_adjuntos(sin_cred_ebay):
+def test_ebay_primera_consulta_mira_14_dias():
     vistos = []
-    # La API los da del más nuevo al más viejo (visto de verdad 07/11/2026).
-    mensajes = [
-        {"messageId": "3", "senderUsername": YO, "recipientUsername": "c",
-         "messageBody": "Sí, 1 año", "createdDate": "2026-11-07T10:05:00.000Z"},
-        {"messageId": "2", "senderUsername": "c", "recipientUsername": YO,
-         "messageMedia": [{"mediaName": "foto.jpg", "mediaType": "IMAGE", "mediaUrl": "x"}],
-         "createdDate": "2026-11-07T10:01:00.000Z"},
-        {"messageId": "1", "senderUsername": "c", "recipientUsername": YO,
-         "messageBody": "¿Garantía?", "createdDate": "2026-11-07T10:00:00.000Z"}]
-    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
-    conv = Conversacion("ebay", "c1", "c")
-    with _cli(_ebay_handler(vistos, mensajes=mensajes)) as cli:
-        hilo = con.mensajes(cli, conv)
-    assert [m.id_externo for m in hilo] == ["1", "2", "3"]
-    assert [m.direccion for m in hilo] == [ENTRANTE, ENTRANTE, SALIENTE]
-    assert hilo[1].texto == "[foto.jpg]"
-    assert vistos[0][1].endswith("/conversation/c1")
-
-
-def test_ebay_responder_envia_y_marca_leido(sin_cred_ebay):
-    vistos = []
-    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
-    conv = Conversacion("ebay", "c1", "c")
-    enviado = {"messageId": "99", "messageBody": "Hola", "senderUserName": YO,
-               "createdDate": "2026-11-07T10:10:00.000Z"}
-    with _cli(_ebay_handler(vistos, enviado=enviado)) as cli:
-        m = con.responder(cli, conv, "  Hola ")
-    assert vistos[0][1].endswith("/send_message")
-    assert vistos[0][3] == {"conversationId": "c1", "messageText": "Hola"}
-    assert vistos[1][3] == {"conversationId": "c1", "conversationType": "FROM_MEMBERS",
-                            "read": True}
-    assert m.id_externo == "99" and m.direccion == SALIENTE and m.autor == YO
-    with pytest.raises(ValueError):
-        con.responder(_cli(_ebay_handler([])), conv, "x" * (ce.MAX_TEXTO + 1))
-
-
-def test_ebay_sin_permiso_y_secretos_ocultos(sin_cred_ebay):
-    def handler(req):
-        if req.url.path.endswith("/oauth2/token"):
-            return httpx.Response(200, json={"access_token": "acc-SECRETO", "expires_in": 7200})
-        return httpx.Response(500, text="fallo con acc-SECRETO dentro")
-
-    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
-    with _cli(handler) as cli, pytest.raises(ChatConectorError) as e:
-        con.conversaciones(cli, None)
-    assert "acc-SECRETO" not in str(e.value)
-
-    def h403(req):
-        if req.url.path.endswith("/oauth2/token"):
-            return httpx.Response(200, json={"access_token": "acc", "expires_in": 7200})
-        return httpx.Response(403, json={})
-
-    con2 = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
-    with _cli(h403) as cli, pytest.raises(ChatConectorError, match="commerce.message"):
-        con2.conversaciones(cli, None)
-
-
-def test_ebay_pregunta_nueva_solo_en_trading_sale_en_la_bandeja(sin_cred_ebay):
-    """Caso real 07/11/2026: la Message API no tenía la pregunta; Trading sí."""
-    vistos = []
-    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
-    with _cli(_ebay_handler(vistos, convs=[], intercambios=[_intercambio()])) as cli:
-        salida = con.conversaciones(cli, T0)
-    (p,) = salida
-    assert p.id_externo == "pregunta-6566262590019" and p.pendiente
-    assert p.cliente == "cuny-53" and p.referencia.startswith("Anuncio 880076379067 · ")
-    assert p.extra["tipo"] == "pregunta" and p.url_portal.endswith("/880076379067")
-
-
-def _inicio_trading(vistos):
+    with _cli(_ebay_handler(vistos)) as cli:
+        assert _con().conversaciones(cli, None) == []
     import re
-    xml = next(v[2] for v in vistos if v[0] == "XML" and v[1] == "GetMemberMessages")
-    return datetime.fromisoformat(re.search(r"<StartCreationTime>(.*?)<", xml).group(1)
-                                  .replace("Z", "+00:00"))
-
-
-def test_ebay_ventana_de_preguntas_va_aparte(sin_cred_ebay):
-    """Fallo real 07/11/2026: con la última consulta posterior a la pregunta, esta
-    no salía nunca. Sin preguntas en caché se buscan las de 14 días."""
-    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
-    vistos = []
-    with _cli(_ebay_handler(vistos, convs=[])) as cli:
-        con.conversaciones(cli, T0)
-    hace = datetime.now(timezone.utc) - _inicio_trading(vistos)
+    inicio = datetime.fromisoformat(re.search(r"<StartTime>(.*?)<", vistos[0][1]).group(1)
+                                    .replace("Z", "+00:00"))
+    hace = datetime.now(timezone.utc) - inicio
     assert timedelta(days=13, hours=23) < hace < timedelta(days=14, minutes=5)
-    # Con alguna pregunta ya en caché: la ventana normal.
-    con.conocidas = [Conversacion("ebay", "pregunta-1", "x")]
+
+
+def test_ebay_hilo_en_orden_con_los_dos_lados():
+    recibidos = [_cab("1", "cuny-53", 0, externo="E1"), _cab("3", "cuny-53", 20, externo="E3"),
+                 _cab("9", "otro", 5)]
+    enviados = [_cab("2", "cuny-53", 10, carpeta="1")]
+    textos = {"1": "¿Disponible?", "2": "Sí", "3": "¿Precio final?"}
+    conv = Conversacion("ebay", "cuny-53|880076379067", "cuny-53",
+                        extra={"comprador": "cuny-53", "anuncio": "880076379067"})
+    with _cli(_ebay_handler([], recibidos, enviados, textos)) as cli:
+        hilo = _con().mensajes(cli, conv)
+    assert [(m.id_externo, m.direccion, m.texto) for m in hilo] == [
+        ("1", ENTRANTE, "¿Disponible?"), ("2", SALIENTE, "Sí"), ("3", ENTRANTE, "¿Precio final?")]
+    assert conv.extra["responder_a"] == "E3"            # al último del comprador
+
+
+def test_ebay_responder_con_rtq():
     vistos = []
-    with _cli(_ebay_handler(vistos, convs=[])) as cli:
-        con.conversaciones(cli, T0)
-    assert _inicio_trading(vistos) == T0
+    conv = Conversacion("ebay", "cuny-53|880076379067", "cuny-53", extra={
+        "comprador": "cuny-53", "anuncio": "880076379067", "responder_a": "6566262590019"})
+    with _cli(_ebay_handler(vistos)) as cli:
+        m = _con().responder(cli, conv, " Sí, disponible & bien embalada ")
+    llamada, xml = vistos[-1]
+    assert llamada == "AddMemberMessageRTQ"
+    assert "<ItemID>880076379067</ItemID>" in xml
+    assert "<ParentMessageID>6566262590019</ParentMessageID>" in xml
+    assert "<RecipientID>cuny-53</RecipientID>" in xml
+    assert "<Body>Sí, disponible &amp; bien embalada</Body>" in xml
+    assert m.id_externo.startswith("local-") and m.direccion == SALIENTE
 
 
-def test_ebay_pregunta_que_ya_esta_en_message_api_no_se_duplica(sin_cred_ebay):
-    conv_api = _conv_ebay("c9", "cuny-53", YO, minutos=400, ref="880076379067")  # 16:40
-    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
-    with _cli(_ebay_handler([], convs=[conv_api], intercambios=[_intercambio()])) as cli:
-        salida = con.conversaciones(cli, T0)
-    assert [c.id_externo for c in salida] == ["c9"]
-    # También si la de la Message API ya estaba en la caché (sin llamadas extra).
-    con.conocidas = [con._conv(conv_api)]
-    vistos = []
-    with _cli(_ebay_handler(vistos, convs=[], intercambios=[_intercambio()])) as cli:
-        assert con.conversaciones(cli, T0) == []
-    assert not any(v[0] == "GET-ref" for v in vistos)
-    # Una conversación ANTIGUA del mismo anuncio no tapa la pregunta nueva.
-    con.conocidas = [con._conv(_conv_ebay("c1", "cuny-53", YO, minutos=-600,
-                                          ref="880076379067"))]
-    with _cli(_ebay_handler([], convs=[], intercambios=[_intercambio()])) as cli:
-        salida = con.conversaciones(cli, T0)
-    assert [c.id_externo for c in salida] == ["pregunta-6566262590019"]
+def test_ebay_responder_sin_padre_o_sin_anuncio_o_largo():
+    sin_padre = Conversacion("ebay", "a|1", "a", extra={"anuncio": "1"})
+    sin_anuncio = Conversacion("ebay", "a|", "a", extra={"responder_a": "E"})
+    with _cli(_ebay_handler([])) as cli:
+        with pytest.raises(ChatConectorError, match="Ábrelo en eBay"):
+            _con().responder(cli, sin_padre, "hola")
+        with pytest.raises(ChatConectorError, match="anuncio"):
+            _con().responder(cli, sin_anuncio, "hola")
+        with pytest.raises(ValueError):
+            _con().responder(cli, sin_padre, "x" * (ce.MAX_TEXTO + 1))
 
 
-def test_servicio_pasa_las_conocidas_al_conector(tmp_path):
-    cache = ch.CacheChats(tmp_path / ch.FICHERO)
-    cache.poner_conversaciones([_conv("ebay", "pregunta-1"), _conv("respondio", "2")])
-    f = Falso("ebay")
-    f.conocidas = []
-    service.actualizar(cache, ahora=T0, lista=[f])
-    assert [c.clave for c in f.conocidas] == ["ebay:pregunta-1"]
-
-
-def test_ebay_hilo_y_respuesta_de_una_pregunta(sin_cred_ebay):
-    vistos = []
-    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
-    conv = Conversacion("ebay", "pregunta-6566262590019", "cuny-53", extra={
-        "tipo": "pregunta", "anuncio": "880076379067", "message_id": "6566262590019",
-        "creada": "2026-11-07T16:32:44+00:00"})
-    respondida = _intercambio(estado="Answered", respuestas=["Sí, disponible"],
-                              modificada="2026-11-07T16:50:00.000Z")
-    with _cli(_ebay_handler(vistos, intercambios=[respondida])) as cli:
-        hilo = con.mensajes(cli, conv)
-        m = con.responder(cli, conv, "Te la enviamos hoy & bien embalada")
-    assert [(x.id_externo, x.direccion) for x in hilo] == [
-        ("6566262590019", ENTRANTE), ("6566262590019-r0", SALIENTE)]
-    rtq = [v[2] for v in vistos if v[0] == "XML" and v[1] == "AddMemberMessageRTQ"][0]
-    assert "<ItemID>880076379067</ItemID>" in rtq
-    assert "<ParentMessageID>6566262590019</ParentMessageID>" in rtq
-    assert "<RecipientID>cuny-53</RecipientID>" in rtq
-    assert "&amp; bien embalada" in rtq            # texto escapado en el XML
-    assert m.id_externo == "6566262590019-r1" and m.direccion == SALIENTE
-
-
-def test_ebay_trading_error_se_explica(sin_cred_ebay):
-    def handler(req):
-        if req.url.path.endswith("/oauth2/token"):
-            return httpx.Response(200, json={"access_token": "acc", "expires_in": 7200})
-        if req.url.path == "/ws/api.dll":
-            return httpx.Response(200, text='<R xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>'
-                                            'Failure</Ack><Errors><LongMessage>Token caducado'
-                                            '</LongMessage></Errors></R>')
-        return httpx.Response(200, json={"total": 0, "conversations": []})
-    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
-    with _cli(handler) as cli, pytest.raises(ChatConectorError, match="Token caducado"):
-        con.conversaciones(cli, T0)
+def test_ebay_error_de_trading_se_explica():
+    conv = Conversacion("ebay", "a|1", "a", extra={"anuncio": "1", "responder_a": "E"})
+    with _cli(_ebay_handler([], falla_rtq=True)) as cli, pytest.raises(
+            ChatConectorError, match="No se puede responder"):
+        _con().responder(cli, conv, "hola")
 
 
 def test_ebay_sin_credenciales(monkeypatch):
@@ -308,6 +181,15 @@ def test_ebay_sin_credenciales(monkeypatch):
     monkeypatch.setattr(eb, "SesionEbay", falla)
     with pytest.raises(SinCredencialesChatError):
         ce.ConectorEbay()
+
+
+def test_enviado_provisional_se_quita_al_llegar_el_real():
+    from src.chats.modelo import fusionar_mensajes
+    local = Mensaje("local-1", SALIENTE, "Sí, disponible", T0)
+    real = Mensaje("777", SALIENTE, "Sí, disponible", T0 + timedelta(seconds=30))
+    assert [m.id_externo for m in fusionar_mensajes([local], [real])] == ["777"]
+    otro = Mensaje("778", SALIENTE, "Otro texto", T0 + timedelta(seconds=30))
+    assert [m.id_externo for m in fusionar_mensajes([local], [otro])] == ["local-1", "778"]
 
 
 # --- respond.io -----------------------------------------------------------------
@@ -559,3 +441,12 @@ def test_conectores_salta_los_sin_credenciales(monkeypatch):
         raise SinCredencialesChatError("x")
     monkeypatch.setattr(service, "_fabricas", lambda: [("Uno", sin), ("Dos", lambda: "ok")])
     assert service.conectores() == (["ok"], ["Uno"])
+
+
+def test_servicio_pasa_las_conocidas_al_conector(tmp_path):
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    cache.poner_conversaciones([_conv("ebay", "pregunta-1"), _conv("respondio", "2")])
+    f = Falso("ebay")
+    f.conocidas = []
+    service.actualizar(cache, ahora=T0, lista=[f])
+    assert [c.clave for c in f.conocidas] == ["ebay:pregunta-1"]
