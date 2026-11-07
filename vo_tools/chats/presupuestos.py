@@ -48,8 +48,8 @@ def enviar_pdf_presupuesto(clave_conv: str, p: dict) -> str:
 
 def enviar_pdf_factura(clave_conv: str, p: dict) -> str:
     from vo_tools.chats import service
-    nombre, contenido = _con_vo(vp.pdf_factura, p)
-    return service.enviar_pdf(clave_conv, nombre, contenido)
+    codigo, url = _con_vo(vp.url_factura, p)
+    return service.enviar_archivo_url(clave_conv, url, f"{codigo}.pdf")
 
 
 def reactivar(presupuesto_id) -> None:

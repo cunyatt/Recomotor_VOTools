@@ -80,7 +80,7 @@ def test_pestana_presupuestos(qapp, monkeypatch):
     w.close()
 
 
-def test_pdf_factura_busca_la_venta_del_presupuesto(monkeypatch):
+def test_factura_busca_la_venta_del_presupuesto_y_da_su_url(monkeypatch):
     import pytest
 
     vendido = {**P, "es_venta": True}
@@ -88,12 +88,53 @@ def test_pdf_factura_busca_la_venta_del_presupuesto(monkeypatch):
                                   {"presupuesto_id": 80180, "factura_id": 77,
                                    "numero": "VO-2625045"}]}}
     monkeypatch.setattr(vp.vc, "buscar_ventas_por_pedido", lambda s, c, q: ventas)
-    monkeypatch.setattr(vp.vc, "generar_pdf_factura", lambda s, c, fid: {"url": f"https://s3/{fid}"})
+    monkeypatch.setattr(vp.vc, "generar_pdf_factura",
+                        lambda s, c, fid: {"url": f"https://s3/{fid}/VO-2625045.pdf?X-Amz=1"})
     monkeypatch.setattr(vp.vc, "extraer_url_pdf", lambda r: r["url"])
-    monkeypatch.setattr(vp.vc, "descargar_pdf", lambda url: b"%PDF-" + url.encode())
-    assert vp.pdf_factura(None, None, vendido) == ("Factura VO-2625045.pdf", b"%PDF-https://s3/77")
+    assert vp.url_factura(None, None, vendido) == (
+        "VO-2625045", "https://s3/77/VO-2625045.pdf?X-Amz=1")
     with pytest.raises(vp.PresupuestosError, match="no tiene factura"):
-        vp.pdf_factura(None, None, P)                      # no vendido
+        vp.url_factura(None, None, P)                      # no vendido
+
+
+def test_pdf_de_vo_con_salto_antes_de_la_cabecera():
+    # VO pone «\n» antes de %PDF: WhatsApp lo descartaba. Misma longitud tras arreglarlo.
+    malo = b"\n%PDF-1.7\n1 0 obj\nxref 40707\n%%EOF"
+    bueno = vp.cabecera_al_principio(malo)
+    assert bueno.startswith(b"%PDF-1.7\n") and len(bueno) == len(malo)
+    assert bueno.endswith(b"1 0 obj\nxref 40707\n%%EOF")
+    assert vp.cabecera_al_principio(b"%PDF-1.4\nx") == b"%PDF-1.4\nx"
+
+
+def test_enviar_factura_por_url(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timezone
+
+    import httpx
+
+    from src.chats import cache as ch
+    from src.chats import respondio as rio
+    from src.chats.modelo import Conversacion
+    from vo_tools.chats import service
+    enviados = []
+
+    def manejar(req):
+        enviados.append(req)
+        return httpx.Response(200, json={"contactId": 1, "messageId": 2})
+
+    real = httpx.Client
+    monkeypatch.setattr(service.httpx, "Client",
+                        lambda **k: real(transport=httpx.MockTransport(manejar)))
+    T = datetime(2026, 11, 7, tzinfo=timezone.utc)
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    cache.poner_conversaciones([Conversacion("respondio", "5", "Marc", fecha_ultimo=T)])
+    texto = service.enviar_archivo_url("respondio:5", "https://s3/VO-1.pdf?f=1", "VO-1.pdf",
+                                       cache=cache, lista=[rio.ConectorRespondio(("tok", "1"))])
+    cuerpo = json.loads(enviados[0].content)
+    assert enviados[0].url.path.endswith("/contact/id:5/message")
+    assert cuerpo == {"message": {"type": "attachment",
+                                  "attachment": {"type": "file", "url": "https://s3/VO-1.pdf?f=1"}}}
+    assert "VO-1.pdf" in texto
 
 
 def test_enviar_pdf_como_archivo_y_borra_el_temporal(tmp_path, monkeypatch):

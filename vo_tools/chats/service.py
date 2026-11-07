@@ -404,6 +404,23 @@ def enviar_pdf(clave: str, nombre: str, contenido: bytes, *,
     return f"{nombre} enviado al cliente."
 
 
+def enviar_archivo_url(clave: str, url: str, nombre: str, *,
+                       cache: CacheChats | None = None,
+                       lista: list[ConectorChat] | None = None) -> str:
+    """Envía al cliente un archivo que ya está en una URL pública (factura de VO)."""
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    con = _conector(conv.plataforma, lista)
+    if not hasattr(con, "enviar_archivo_url"):
+        raise ChatsError(f"{con.nombre}: enviar archivos todavía no está disponible.")
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        enviado = con.enviar_archivo_url(cli, conv, url, nombre)
+    mensajes = cache.poner_mensajes(clave, [enviado])
+    _resumir(conv, mensajes)
+    cache.guardar()
+    return f"{nombre} enviado al cliente."
+
+
 def enviar_presupuesto(clave: str, presupuesto: dict, atendido_por: str, *,
                        cache: CacheChats | None = None,
                        lista: list[ConectorChat] | None = None) -> str:

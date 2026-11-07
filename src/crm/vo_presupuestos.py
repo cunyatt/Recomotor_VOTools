@@ -13,7 +13,8 @@ Capturado de verdad el 07/11/2026 (VO del usuario, con sus propios presupuestos)
 - Abrir: web ``/presupuesto/{id}``. Checkout: ``…/checkout/{checkout_id}``.
 - Factura (comprobado 07/11/2026): el presupuesto no trae la venta; se busca con
   ``/ventas?search=<PVO-...>`` y se coge la venta con ``presupuesto_id`` = su id ->
-  ``factura_id`` -> ``/facturas/generate_pdf/{id}`` (URL S3 firmada) -> el PDF.
+  ``factura_id`` -> ``/facturas/generate_pdf/{id}`` (URL S3 firmada, acaba en
+  ``VO-....pdf``, caduca en 300 s) -> se envía esa URL tal cual.
 - Mensaje predefinido: lo arma la web de VO sin llamar a nada (al pulsar el
   número del presupuesto); aquí se reproduce igual (texto real + su código).
 """
@@ -59,7 +60,19 @@ def pdf(sesion: vc.SesionVO, cli: httpx.Client, presupuesto_id: int | str) -> by
     r = _pedir(sesion, cli, f"/presupuestos/generate_pdf/{presupuesto_id}")
     if not r.content.lstrip().startswith(b"%PDF"):
         raise PresupuestosError("VO no ha devuelto un PDF.")
-    return r.content
+    return cabecera_al_principio(r.content)
+
+
+def cabecera_al_principio(contenido: bytes) -> bytes:
+    """VO genera el PDF del presupuesto con un salto de línea ANTES de ``%PDF``
+    (visto 07/11/2026). respond.io/WhatsApp reconocen el tipo por los primeros
+    bytes y así lo descartan sin avisar. Se pasa ese hueco a detrás de la línea de
+    cabecera: misma longitud, así las posiciones de la tabla xref siguen valiendo."""
+    hueco = len(contenido) - len(contenido.lstrip())
+    if not hueco:
+        return contenido
+    fin = contenido.find(b"\n", hueco) + 1 or len(contenido)
+    return contenido[hueco:fin] + contenido[:hueco] + contenido[fin:]
 
 
 def reactivar(sesion: vc.SesionVO, cli: httpx.Client, presupuesto_id: int | str) -> None:
@@ -77,20 +90,19 @@ def venta_de(sesion: vc.SesionVO, cli: httpx.Client, p: dict) -> dict | None:
     return next((v for v in ventas if str(v.get("presupuesto_id")) == str(p.get("id"))), None)
 
 
-def pdf_factura(sesion: vc.SesionVO, cli: httpx.Client, p: dict) -> tuple[str, bytes]:
-    """(nombre de fichero, PDF) de la factura de la venta del presupuesto."""
+def url_factura(sesion: vc.SesionVO, cli: httpx.Client, p: dict) -> tuple[str, str]:
+    """(código «VO-…», URL S3 firmada del PDF) de la factura de la venta del
+    presupuesto. La URL acaba en «VO-….pdf» y caduca a los 5 minutos (de sobra:
+    respond.io la descarga al momento). respond.io pone al archivo el nombre del
+    final de la URL, así que la factura llega con su número."""
     venta = venta_de(sesion, cli, p)
     if not venta or not venta.get("factura_id"):
         raise PresupuestosError(f"{p.get('numero')} no tiene factura en VO.")
     try:
-        contenido = vc.descargar_pdf(vc.extraer_url_pdf(
-            vc.generar_pdf_factura(sesion, cli, venta["factura_id"])))
+        url = vc.extraer_url_pdf(vc.generar_pdf_factura(sesion, cli, venta["factura_id"]))
     except httpx.HTTPError as e:
-        raise PresupuestosError(f"VO: no se ha podido descargar la factura: {e}") from None
-    if not contenido.lstrip().startswith(b"%PDF"):
-        raise PresupuestosError("VO no ha devuelto un PDF de la factura.")
-    codigo = vc.extraer_codigo_factura(venta) or f"factura-{venta['factura_id']}"
-    return f"Factura {codigo}.pdf", contenido
+        raise PresupuestosError(f"VO: no se ha podido generar la factura: {e}") from None
+    return vc.extraer_codigo_factura(venta) or f"factura {venta['factura_id']}", url
 
 
 # --- Datos para la pantalla ---------------------------------------------------------
