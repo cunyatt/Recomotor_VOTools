@@ -9,7 +9,8 @@ from __future__ import annotations
 import sys
 
 # Claves de modules.py que todavía no se reparten.
-MODULOS_FUERA_DEL_INSTALADOR: frozenset[str] = frozenset()
+# «chats»: solo en desarrollo mientras lo prueba Marc (decisión del usuario 07/11/2026).
+MODULOS_FUERA_DEL_INSTALADOR: frozenset[str] = frozenset({"chats"})
 
 
 def es_compilado() -> bool:

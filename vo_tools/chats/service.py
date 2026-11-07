@@ -1,0 +1,173 @@
+"""Bandeja de chats: lógica sin interfaz.
+
+- ``actualizar``: pide a cada plataforma configurada lo nuevo desde la última
+  consulta y lo une a la caché local (sin duplicados). Solo LEE.
+- ``cargar_hilo``: mensajes de una conversación (de la plataforma + caché).
+- ``enviar``: ESCRIBE al cliente. Solo tras pulsar «Enviar» y confirmar
+  (``confirmado=True``). Antes vuelve a leer el hilo: si otro compañero ha
+  contestado desde que se abrió, se para y avisa (sin servidor no hay otra
+  forma de saberlo).
+
+Una plataforma que falla no tumba las demás: su error vuelve aparte.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+
+import httpx
+
+from src.chats.cache import CacheChats
+from src.chats.errores import SinCredencialesChatError
+from src.chats.modelo import SALIENTE, ConectorChat, Conversacion, Mensaje, ordenar
+
+INTERVALO_MINUTOS = 5          # decisión del usuario 07/11/2026
+_PRIMERA_CONSULTA = timedelta(days=14)   # sin caché: lo de las dos últimas semanas
+_SOLAPE = timedelta(minutes=10)          # margen por relojes / mensajes que tardan en salir
+_TIMEOUT = 40.0
+
+
+class ChatsError(RuntimeError):
+    pass
+
+
+class YaRespondidaError(ChatsError):
+    """Alguien ha respondido en el hilo desde que se abrió."""
+
+
+@dataclass
+class ResultadoActualizacion:
+    conversaciones: list[Conversacion]
+    errores: dict[str, str] = field(default_factory=dict)   # nombre plataforma → texto
+    sin_configurar: list[str] = field(default_factory=list)
+
+    @property
+    def pendientes(self) -> int:
+        return sum(1 for c in self.conversaciones if c.pendiente)
+
+
+def _fabricas() -> list[tuple[str, Callable[[], ConectorChat]]]:
+    """(nombre, crear) de cada plataforma. ``crear`` lanza si faltan credenciales."""
+    from src.chats import ebay, respondio
+    return [("WhatsApp (respond.io)", respondio.ConectorRespondio),
+            ("eBay", ebay.ConectorEbay)]
+
+
+def conectores() -> tuple[list[ConectorChat], list[str]]:
+    """Conectores listos y nombres de los que no tienen credenciales."""
+    listos, faltan = [], []
+    for nombre, crear in _fabricas():
+        try:
+            listos.append(crear())
+        except SinCredencialesChatError:
+            faltan.append(nombre)
+    return listos, faltan
+
+
+def actualizar(cache: CacheChats | None = None, *, ahora: datetime | None = None,
+               lista: list[ConectorChat] | None = None,
+               faltan: list[str] | None = None) -> ResultadoActualizacion:
+    cache = cache or CacheChats()
+    ahora = ahora or datetime.now(timezone.utc)
+    if lista is None:
+        lista, faltan = conectores()
+    errores: dict[str, str] = {}
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        for con in lista:
+            previa = cache.ultima_consulta.get(con.clave)
+            desde = (previa - _SOLAPE) if previa else ahora - _PRIMERA_CONSULTA
+            try:
+                nuevas = con.conversaciones(cli, desde)
+            except Exception as e:  # noqa: BLE001 — una plataforma no tumba las demás
+                errores[con.nombre] = str(e) or e.__class__.__name__
+                continue
+            if getattr(con, "instantanea", False):
+                cache.reemplazar_plataforma(con.clave, nuevas)
+            else:
+                cache.poner_conversaciones(nuevas)
+            cache.ultima_consulta[con.clave] = ahora
+    cache.guardar(ahora)
+    return ResultadoActualizacion(ordenar(cache.conversaciones), errores, list(faltan or []))
+
+
+def _conector(plataforma: str, lista: list[ConectorChat] | None) -> ConectorChat:
+    if lista is None:
+        lista, _ = conectores()
+    for con in lista:
+        if con.clave == plataforma:
+            return con
+    raise ChatsError("Esta plataforma no está configurada en este PC (Contraseñas…).")
+
+
+def _conversacion(cache: CacheChats, clave: str) -> Conversacion:
+    conv = cache.conversacion(clave)
+    if conv is None:
+        raise ChatsError("La conversación ya no está en la bandeja. Pulsa «Actualizar».")
+    return conv
+
+
+def cargar_hilo(clave: str, cache: CacheChats | None = None,
+                lista: list[ConectorChat] | None = None) -> tuple[Conversacion, list[Mensaje]]:
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    con = _conector(conv.plataforma, lista)
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        mensajes = cache.poner_mensajes(clave, con.mensajes(cli, conv))
+    _resumir(conv, mensajes)
+    cache.guardar()
+    return conv, mensajes
+
+
+def _resumir(conv: Conversacion, mensajes: list[Mensaje]) -> None:
+    """El último mensaje del hilo manda sobre el resumen de la lista."""
+    if not mensajes:
+        return
+    ultimo = mensajes[-1]
+    if conv.fecha_ultimo is None or ultimo.fecha >= conv.fecha_ultimo:
+        conv.fecha_ultimo = ultimo.fecha
+        conv.ultimo_texto = ultimo.texto
+        conv.ultima_direccion = ultimo.direccion
+
+
+def ultimo_id(mensajes: list[Mensaje]) -> str:
+    return mensajes[-1].id_externo if mensajes else ""
+
+
+def respuestas_nuevas(mensajes: list[Mensaje], visto_hasta: str) -> list[Mensaje]:
+    """Mensajes NUESTROS llegados después de ``visto_hasta``."""
+    ids = [m.id_externo for m in mensajes]
+    if visto_hasta in ids:
+        nuevos = mensajes[ids.index(visto_hasta) + 1:]
+    else:
+        nuevos = mensajes if visto_hasta else []
+    return [m for m in nuevos if m.direccion == SALIENTE]
+
+
+def enviar(clave: str, texto: str, *, confirmado: bool, visto_hasta: str,
+           forzar: bool = False, cache: CacheChats | None = None,
+           lista: list[ConectorChat] | None = None) -> Mensaje:
+    """``visto_hasta`` = id del último mensaje que tenía la pantalla al escribir."""
+    if not confirmado:
+        raise ChatsError("Falta confirmar el envío.")
+    texto = (texto or "").strip()
+    if not texto:
+        raise ChatsError("El mensaje está vacío.")
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    con = _conector(conv.plataforma, lista)
+    if not con.capacidades.responder:
+        raise ChatsError(f"{con.nombre} no permite responder desde aquí: ábrelo en su web.")
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        mensajes = cache.poner_mensajes(clave, con.mensajes(cli, conv))
+        otros = [] if forzar else respuestas_nuevas(mensajes, visto_hasta)
+        if otros:
+            quien = otros[-1].autor or "Otra persona"
+            raise YaRespondidaError(f"{quien} ya ha respondido en este chat: "
+                                    f"«{otros[-1].texto[:120]}». Revisa antes de enviar.")
+        enviado = con.responder(cli, conv, texto)
+    mensajes = cache.poner_mensajes(clave, [enviado])
+    _resumir(conv, mensajes)
+    cache.guardar()
+    return enviado

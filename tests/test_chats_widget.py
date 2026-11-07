@@ -1,0 +1,106 @@
+"""Pantalla «Chats» sin red: filtros, orden, borradores y que «Enviar» pide
+confirmación y no envía si se dice que no."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from src.chats import cache as ch
+from src.chats.modelo import ENTRANTE, SALIENTE, Conversacion, Mensaje
+from vo_tools import edicion, modules
+from vo_tools.chats import widget as w
+
+T0 = datetime(2026, 11, 7, 10, 0, tzinfo=timezone.utc)
+
+
+def _c(plat, id_, minutos, direccion, cliente="Cliente", texto="hola"):
+    return Conversacion(plat, id_, cliente, referencia="+34600", fecha_ultimo=T0 + timedelta(
+        minutes=minutos), ultima_direccion=direccion, ultimo_texto=texto,
+        url_portal="https://example.invalid/x")
+
+
+CONVS = [_c("ebay", "1", 1, SALIENTE, "Hans"), _c("respondio", "2", 2, ENTRANTE, "Ana"),
+         _c("respondio", "3", 3, SALIENTE, "Pau", "envío"), _c("ebay", "4", 0, ENTRANTE, "Jo")]
+
+
+def test_filtrar_por_plataforma_estado_y_texto():
+    assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS)] == ["2", "4", "3", "1"]
+    assert [c.id_externo for c in w.filtrar(CONVS, "eBay", w.TODAS)] == ["4", "1"]
+    assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.PENDIENTES)] == ["2", "4"]
+    assert [c.id_externo for c in w.filtrar(CONVS, "WhatsApp", w.RESPONDIDAS)] == ["3"]
+    assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS, "ENVÍO")] == ["3"]
+
+
+def test_fila_y_html_escapan():
+    datos, tono = w.fila(_c("ebay", "1", 0, ENTRANTE, texto="a" * 100))
+    assert datos[0] == "eBay" and datos[4] == "Pendiente" and tono == "aviso"
+    assert datos[2].endswith("…") and len(datos[2]) == 70
+    html = w.html_hilo([Mensaje("1", ENTRANTE, "<b>hola</b>\nadiós", T0)])
+    assert "&lt;b&gt;" in html and "<br>" in html
+
+
+def test_modulo_registrado_y_solo_en_desarrollo():
+    m = modules.buscar("chats")
+    assert m.migrado and m.icon_name == "mensaje"
+    assert "chats" in edicion.MODULOS_FUERA_DEL_INSTALADOR
+
+
+@pytest.fixture
+def pantalla(qapp, tmp_path):
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    cache.poner_conversaciones(list(CONVS))
+    p = w.ChatsWidget(cache=cache, auto=False)
+    yield p
+    p.close()
+
+
+def test_pantalla_pinta_pendientes_primero_y_resumen(pantalla):
+    assert pantalla.tabla.rowCount() == 4
+    assert pantalla.tabla.clave_de_fila(0) == "respondio:2"
+    assert pantalla.resumen.text().startswith("2 pendiente(s)")
+    pantalla.f_estado.setCurrentText(w.PENDIENTES)
+    assert pantalla.tabla.rowCount() == 2
+    assert not pantalla.timer.isActive()
+
+
+def test_borrador_por_conversacion_y_enviar_cancelado(pantalla, monkeypatch):
+    llamadas = []
+    monkeypatch.setattr(w, "run_in_thread", lambda *a, **k: llamadas.append(a[0].__name__))
+    pantalla.tabla.selectRow(0)
+    assert pantalla.actual == "respondio:2" and llamadas == ["cargar_hilo"]
+    pantalla.respuesta.setPlainText("borrador para Ana")
+    pantalla.tabla.selectRow(1)
+    assert pantalla.respuesta.toPlainText() == ""
+    pantalla.tabla.selectRow(0)
+    assert pantalla.respuesta.toPlainText() == "borrador para Ana"
+    # Sin hilo cargado no se puede enviar.
+    assert not pantalla.btn_enviar.isEnabled()
+    pantalla._hilo_cargado("respondio:2", (None, [Mensaje("m1", ENTRANTE, "Hola", T0)]))
+    assert pantalla.btn_enviar.isEnabled() and pantalla.visto_hasta == "m1"
+    monkeypatch.setattr(w.components, "confirmar", lambda *a: False)
+    pantalla.enviar()
+    assert llamadas == ["cargar_hilo", "cargar_hilo", "cargar_hilo"]   # nada enviado
+    monkeypatch.setattr(w.components, "confirmar", lambda *a: True)
+    pantalla.enviar()
+    assert llamadas[-1] == "enviar" and not pantalla.btn_enviar.isEnabled()
+
+
+def test_whatsapp_web_se_crea_solo_al_abrir_su_pestana(pantalla, monkeypatch):
+    import vo_tools.chats.whatsapp_web as ww
+    from PySide6.QtWidgets import QLabel
+
+    creados = []
+
+    class Falso(QLabel):
+        def __init__(self):
+            super().__init__("falso")
+            creados.append(self)
+
+    monkeypatch.setattr(ww, "WhatsAppWeb", Falso)
+    assert pantalla.whatsapp_web is None
+    pantalla.pestanas.setCurrentIndex(1)
+    assert len(creados) == 1 and pantalla.pestanas.widget(1) is creados[0]
+    assert pantalla.pestanas.currentIndex() == 1
+    pantalla.pestanas.setCurrentIndex(0)
+    pantalla.pestanas.setCurrentIndex(1)
+    assert len(creados) == 1

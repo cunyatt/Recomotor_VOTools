@@ -21,7 +21,11 @@ def _escribir(carpeta, nombre, datos):
 
 def test_cuentas_son_las_del_paquete_y_el_login_personal():
     ficheros = {c.fichero for c in cr.CUENTAS}
-    assert ficheros == (set(cb.FICHEROS_COMPARTIDOS) - {"cred_actualizaciones.json"}) | {"cred.json"}
+    # respond.io: en «Contraseñas…» pero NUNCA en el paquete (cada PC a mano, 07/11/2026).
+    solo_este_pc = {"cred_respondio.json"}
+    assert ficheros == ((set(cb.FICHEROS_COMPARTIDOS) - {"cred_actualizaciones.json"})
+                        | {"cred.json"} | solo_este_pc)
+    assert not solo_este_pc & set(cb.FICHEROS_COMPARTIDOS)
     assert [c.key for c in cr.CUENTAS if c.personal] == ["crm"]
 
 

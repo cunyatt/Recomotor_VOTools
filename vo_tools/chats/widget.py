@@ -1,0 +1,391 @@
+"""Pantalla «Chats»: todas las conversaciones con clientes en una bandeja.
+
+Izquierda, la lista (pendientes primero) con filtros por plataforma y estado;
+derecha, el hilo y la respuesta. Se actualiza sola cada
+``service.INTERVALO_MINUTOS`` (5, decisión del usuario 07/11/2026) mientras la
+app está abierta.
+
+Nunca se envía nada sin pulsar «Enviar» y confirmar. Lo escrito se guarda como
+borrador por conversación mientras se cambia de una a otra.
+"""
+
+from __future__ import annotations
+
+import html
+import webbrowser
+from datetime import datetime
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtWidgets import (
+    QComboBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QPlainTextEdit,
+    QSplitter,
+    QTabWidget,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
+
+from src.chats.cache import CacheChats
+from src.chats.modelo import ENTRANTE, Conversacion, Mensaje, ordenar
+from vo_tools.chats import service
+from vo_tools.errores import describir_error
+from vo_tools.ui import components, theme
+from vo_tools.ui.components import Button, DataTable, InfoBar, cabecera_modulo
+from vo_tools.workers import run_in_thread
+
+TODAS = "Todas"
+PENDIENTES = "Pendientes de responder"
+RESPONDIDAS = "Respondidas"
+_NOMBRE_PLATAFORMA = {"respondio": "WhatsApp", "ebay": "eBay"}
+COLUMNAS = ("Plataforma", "Cliente", "Último mensaje", "Fecha", "Estado")
+
+
+def nombre_plataforma(clave: str) -> str:
+    return _NOMBRE_PLATAFORMA.get(clave, clave)
+
+
+def _hora(fecha: datetime | None) -> str:
+    if fecha is None:
+        return ""
+    local = fecha.astimezone()
+    hoy = datetime.now().astimezone().date()
+    return local.strftime("%H:%M") if local.date() == hoy else local.strftime("%d/%m %H:%M")
+
+
+def filtrar(convs: list[Conversacion], plataforma: str, estado: str,
+            texto: str = "") -> list[Conversacion]:
+    texto = texto.strip().lower()
+    salida = []
+    for c in convs:
+        if plataforma != TODAS and nombre_plataforma(c.plataforma) != plataforma:
+            continue
+        if estado == PENDIENTES and not c.pendiente:
+            continue
+        if estado == RESPONDIDAS and c.pendiente:
+            continue
+        if texto and texto not in " ".join((c.cliente, c.referencia, c.ultimo_texto)).lower():
+            continue
+        salida.append(c)
+    return ordenar(salida)
+
+
+def fila(c: Conversacion) -> tuple[list[str], str]:
+    estado, tono = ("Pendiente", "aviso") if c.pendiente else ("Respondida", "ok")
+    if not c.ultima_direccion:
+        estado, tono = "—", "neutro"
+    resumen = " ".join((c.ultimo_texto or "").split())
+    if len(resumen) > 70:
+        resumen = resumen[:69] + "…"
+    cliente = c.cliente if len(c.cliente) <= 28 else c.cliente[:27] + "…"
+    return [nombre_plataforma(c.plataforma), cliente, resumen, _hora(c.fecha_ultimo), estado], tono
+
+
+def html_hilo(mensajes: list[Mensaje]) -> str:
+    """Burbujas sencillas: cliente a la izquierda, nosotros a la derecha."""
+    suave = theme.color("texto_suave").name()
+    if not mensajes:
+        return f"<p style='color:{suave}'>Sin mensajes.</p>"
+    partes = []
+    for m in mensajes:
+        nuestro = m.direccion != ENTRANTE
+        fondo = theme.color("ok_fondo" if nuestro else "superficie_alt").name()
+        alinear = "right" if nuestro else "left"
+        quien = html.escape(m.autor or ("Nosotros" if nuestro else "Cliente"))
+        texto = html.escape(m.texto).replace("\n", "<br>")
+        partes.append(
+            f"<table width='100%' cellspacing='0' cellpadding='0'><tr><td align='{alinear}'>"
+            f"<table cellpadding='8' style='background:{fondo}; margin:4px 0'><tr><td>"
+            f"<span style='color:{suave}; font-size:11px'>{quien} · {_hora(m.fecha)}</span>"
+            f"<br>{texto}</td></tr></table></td></tr></table>")
+    return "".join(partes)
+
+
+class ChatsWidget(QWidget):
+    def __init__(self, parent: QWidget | None = None, *, cache: CacheChats | None = None,
+                 auto: bool = True) -> None:
+        super().__init__(parent)
+        self.cache = cache or CacheChats()
+        self.conversaciones: list[Conversacion] = ordenar(self.cache.conversaciones)
+        self.visibles: list[Conversacion] = []
+        self.actual: str | None = None          # clave de la conversación abierta
+        self.mensajes: list[Mensaje] = []
+        self.visto_hasta = ""
+        self.borradores: dict[str, str] = {}
+        self._actualizando = False
+        self._enviando = False
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(28, 24, 28, 24)
+        self.btn_actualizar = Button("Actualizar", "secundario", lambda: self.actualizar())
+        lay.addWidget(cabecera_modulo(
+            "Chats", "Conversaciones con clientes de WhatsApp (respond.io) y eBay en un solo "
+                     "sitio. Se actualiza cada 5 minutos.", [self.btn_actualizar]))
+
+        # Pestañas: la bandeja y WhatsApp Web (este se crea al abrirlo por primera vez).
+        self.pestanas = QTabWidget()
+        bandeja = QWidget()
+        blay = QVBoxLayout(bandeja)
+        blay.setContentsMargins(0, 8, 0, 0)
+        self.pestanas.addTab(bandeja, "Bandeja")
+        self.whatsapp_web: QWidget | None = None
+        self.pestanas.addTab(QWidget(), "WhatsApp Web")
+        self.pestanas.currentChanged.connect(self._pestana)
+        lay.addWidget(self.pestanas, 1)
+
+        filtros = QHBoxLayout()
+        self.f_plataforma = QComboBox()
+        self.f_plataforma.addItems([TODAS, *(_NOMBRE_PLATAFORMA.values())])
+        self.f_estado = QComboBox()
+        self.f_estado.addItems([TODAS, PENDIENTES, RESPONDIDAS])
+        self.f_texto = QLineEdit()
+        self.f_texto.setPlaceholderText("Buscar cliente, teléfono, anuncio o texto")
+        for w in (self.f_plataforma, self.f_estado):
+            w.currentIndexChanged.connect(self._pintar_lista)
+        self.f_texto.textChanged.connect(self._pintar_lista)
+        filtros.addWidget(self.f_plataforma)
+        filtros.addWidget(self.f_estado)
+        filtros.addWidget(self.f_texto, 1)
+        self.resumen = QLabel("", objectName="TextoSuave")
+        filtros.addWidget(self.resumen)
+        blay.addLayout(filtros)
+
+        self.info = InfoBar()
+        blay.addWidget(self.info)
+
+        partir = QSplitter(Qt.Orientation.Horizontal)
+        self.tabla = DataTable(COLUMNAS, columna_tono=4, columna_destacada=1)
+        self.tabla.itemSelectionChanged.connect(self._seleccion)
+        # El texto del último mensaje es lo que se recorta; fecha y estado siempre a la vista.
+        cab = self.tabla.horizontalHeader()
+        cab.setStretchLastSection(False)
+        cab.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.tabla.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.tabla.setWordWrap(False)
+        partir.addWidget(self.tabla)
+
+        derecha = QWidget()
+        dlay = QVBoxLayout(derecha)
+        dlay.setContentsMargins(12, 0, 0, 0)
+        self.titulo = QLabel("Elige una conversación", objectName="CardTitulo")
+        self.titulo.setWordWrap(True)
+        self.detalle = QLabel("", objectName="TextoSuave")
+        self.detalle.setWordWrap(True)
+        dlay.addWidget(self.titulo)
+        dlay.addWidget(self.detalle)
+        self.hilo = QTextBrowser()
+        self.hilo.setOpenExternalLinks(True)
+        dlay.addWidget(self.hilo, 1)
+        self.respuesta = QPlainTextEdit()
+        self.respuesta.setPlaceholderText("Escribe la respuesta. No se envía nada hasta pulsar "
+                                          "«Enviar» y confirmar.")
+        self.respuesta.setFixedHeight(110)
+        self.respuesta.textChanged.connect(self._texto_cambiado)
+        dlay.addWidget(self.respuesta)
+        botones = QHBoxLayout()
+        self.btn_portal = Button("Abrir en su web", "secundario", lambda: self.abrir_portal())
+        botones.addWidget(self.btn_portal)
+        botones.addStretch(1)
+        self.btn_enviar = Button("Enviar", "primario", lambda: self.enviar())
+        botones.addWidget(self.btn_enviar)
+        dlay.addLayout(botones)
+        partir.addWidget(derecha)
+        partir.setStretchFactor(0, 3)
+        partir.setStretchFactor(1, 2)
+        partir.setSizes([720, 520])
+        blay.addWidget(partir, 1)
+
+        self.timer = QTimer(self)
+        self.timer.setInterval(service.INTERVALO_MINUTOS * 60 * 1000)
+        self.timer.timeout.connect(self.actualizar)
+        self._pintar_lista()
+        self._botones()
+        if auto:
+            self.timer.start()
+            QTimer.singleShot(0, self.actualizar)
+
+    # --- Pestañas y tema ---------------------------------------------------------
+    def _pestana(self, indice: int) -> None:
+        if indice == 1 and self.whatsapp_web is None:
+            from vo_tools.chats.whatsapp_web import WhatsAppWeb
+            self.whatsapp_web = WhatsAppWeb()
+            self.pestanas.blockSignals(True)
+            self.pestanas.removeTab(1)
+            self.pestanas.insertTab(1, self.whatsapp_web, "WhatsApp Web")
+            self.pestanas.setCurrentIndex(1)
+            self.pestanas.blockSignals(False)
+
+    def al_cambiar_tema(self) -> None:
+        """El hilo lleva colores del tema en su HTML: se vuelve a pintar."""
+        if self.actual is not None:
+            self.hilo.setHtml(html_hilo(self.mensajes or self.cache.mensajes.get(
+                self.actual, [])))
+
+    # --- Lista ----------------------------------------------------------------
+    def _pintar_lista(self) -> None:
+        self.visibles = filtrar(self.conversaciones, self.f_plataforma.currentText(),
+                                self.f_estado.currentText(), self.f_texto.text())
+        filas = [fila(c) for c in self.visibles]
+        self.tabla.blockSignals(True)
+        self.tabla.set_filas([f for f, _ in filas], [t for _, t in filas],
+                             [c.clave for c in self.visibles])
+        for r in range(self.tabla.rowCount()):
+            if self.tabla.clave_de_fila(r) == self.actual:
+                self.tabla.selectRow(r)
+        self.tabla.blockSignals(False)
+        pendientes = sum(1 for c in self.conversaciones if c.pendiente)
+        self.resumen.setText(f"{pendientes} pendiente(s) · {len(self.conversaciones)} en total")
+
+    def actualizar(self) -> None:
+        if self._actualizando:
+            return
+        self._actualizando = True
+        self.btn_actualizar.setEnabled(False)
+        self.btn_actualizar.setText("Actualizando…")
+        run_in_thread(service.actualizar, self.cache, on_ok=self._actualizado,
+                      on_error=self._fallo_actualizar)
+
+    def _fin_actualizar(self) -> None:
+        self._actualizando = False
+        self.btn_actualizar.setEnabled(True)
+        self.btn_actualizar.setText("Actualizar")
+
+    def _actualizado(self, r: service.ResultadoActualizacion) -> None:
+        self._fin_actualizar()
+        self.conversaciones = r.conversaciones
+        self._pintar_lista()
+        avisos = [f"{k}: {v}" for k, v in r.errores.items()]
+        if r.sin_configurar:
+            avisos.append("Sin configurar en este PC: " + ", ".join(r.sin_configurar)
+                          + " (avatar → «Contraseñas…»).")
+        hora = datetime.now().strftime("%H:%M")
+        if avisos:
+            self.info.mostrar(f"Actualizado a las {hora}. " + " · ".join(avisos),
+                              "error" if r.errores else "aviso")
+        else:
+            self.info.mostrar(f"Actualizado a las {hora}.", "ok")
+
+    def _fallo_actualizar(self, exc: BaseException) -> None:
+        self._fin_actualizar()
+        self.info.mostrar(describir_error(exc), "error")
+
+    # --- Hilo -----------------------------------------------------------------
+    def _conv_actual(self) -> Conversacion | None:
+        return self.cache.conversacion(self.actual) if self.actual else None
+
+    def _seleccion(self) -> None:
+        filas = self.tabla.selectionModel().selectedRows()
+        clave = self.tabla.clave_de_fila(filas[0].row()) if filas else None
+        if clave == self.actual:
+            return
+        if self.actual is not None:
+            self.borradores[self.actual] = self.respuesta.toPlainText()
+        self.actual = clave
+        self.mensajes, self.visto_hasta = [], ""
+        conv = self._conv_actual()
+        self.respuesta.blockSignals(True)
+        self.respuesta.setPlainText(self.borradores.get(clave or "", ""))
+        self.respuesta.blockSignals(False)
+        if conv is None:
+            self.titulo.setText("Elige una conversación")
+            self.detalle.setText("")
+            self.hilo.clear()
+            self._botones()
+            return
+        self.titulo.setText(f"{conv.cliente} · {nombre_plataforma(conv.plataforma)}")
+        extra = [conv.referencia, conv.estado_plataforma]
+        if conv.extra.get("asignado"):
+            extra.append(f"Asignado a {conv.extra['asignado']}")
+        self.detalle.setText("  ·  ".join(x for x in extra if x))
+        guardados = self.cache.mensajes.get(conv.clave, [])
+        self.hilo.setHtml(html_hilo(guardados) if guardados else "Cargando mensajes…")
+        self._botones()
+        run_in_thread(service.cargar_hilo, conv.clave, self.cache,
+                      on_ok=lambda r, k=conv.clave: self._hilo_cargado(k, r),
+                      on_error=lambda e, k=conv.clave: self._fallo_hilo(k, e))
+
+    def _hilo_cargado(self, clave: str, resultado) -> None:
+        if clave != self.actual:
+            return
+        _conv, mensajes = resultado
+        self.mensajes = mensajes
+        self.visto_hasta = service.ultimo_id(mensajes)
+        self.hilo.setHtml(html_hilo(mensajes))
+        self.hilo.verticalScrollBar().setValue(self.hilo.verticalScrollBar().maximum())
+        self._botones()
+
+    def _fallo_hilo(self, clave: str, exc: BaseException) -> None:
+        if clave == self.actual:
+            self.info.mostrar(describir_error(exc), "error")
+
+    def abrir_portal(self) -> None:
+        conv = self._conv_actual()
+        if conv and conv.url_portal:
+            webbrowser.open(conv.url_portal)
+
+    # --- Responder ------------------------------------------------------------
+    def _texto_cambiado(self) -> None:
+        if self.actual is not None:
+            self.borradores[self.actual] = self.respuesta.toPlainText()
+        self._botones()
+
+    def _botones(self) -> None:
+        conv = self._conv_actual()
+        self.btn_portal.setEnabled(bool(conv and conv.url_portal))
+        listo = bool(conv and self.mensajes and self.respuesta.toPlainText().strip()
+                     and not self._enviando)
+        self.btn_enviar.setEnabled(listo)
+
+    def enviar(self, forzar: bool = False) -> None:
+        conv = self._conv_actual()
+        texto = self.respuesta.toPlainText().strip()
+        if conv is None or not texto or self._enviando:
+            return
+        if not forzar:
+            vista = texto if len(texto) <= 400 else texto[:400] + "…"
+            if not components.confirmar(
+                    self, "Enviar mensaje",
+                    f"Se enviará a {conv.cliente} por {nombre_plataforma(conv.plataforma)}:"
+                    f"\n\n{vista}"):
+                return
+        self._enviando = True
+        self._botones()
+        clave = conv.clave
+        run_in_thread(service.enviar, clave, texto, confirmado=True,
+                      visto_hasta=self.visto_hasta, forzar=forzar, cache=self.cache,
+                      on_ok=lambda m, k=clave: self._enviado(k, m),
+                      on_error=lambda e, k=clave: self._fallo_envio(k, e))
+
+    def _enviado(self, clave: str, _mensaje: Mensaje) -> None:
+        self._enviando = False
+        self.borradores.pop(clave, None)
+        self.conversaciones = ordenar(self.cache.conversaciones)
+        if clave == self.actual:
+            self.respuesta.blockSignals(True)
+            self.respuesta.clear()
+            self.respuesta.blockSignals(False)
+            self.mensajes = self.cache.mensajes.get(clave, [])
+            self.visto_hasta = service.ultimo_id(self.mensajes)
+            self.hilo.setHtml(html_hilo(self.mensajes))
+        self._pintar_lista()
+        self._botones()
+        self.info.mostrar("Mensaje enviado.", "ok")
+
+    def _fallo_envio(self, clave: str, exc: BaseException) -> None:
+        self._enviando = False
+        self._botones()
+        if isinstance(exc, service.YaRespondidaError) and clave == self.actual:
+            self.mensajes = self.cache.mensajes.get(clave, [])
+            self.hilo.setHtml(html_hilo(self.mensajes))
+            if components.confirmar(self, "Ya han respondido",
+                                    f"{exc}\n\n¿Enviar tu mensaje igualmente?"):
+                self.visto_hasta = service.ultimo_id(self.mensajes)
+                self.enviar(forzar=True)
+            return
+        texto = str(exc) if isinstance(exc, (service.ChatsError, ValueError)) else \
+            describir_error(exc)
+        self.info.mostrar(f"No se ha enviado: {texto}", "error")

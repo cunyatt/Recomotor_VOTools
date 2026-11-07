@@ -76,6 +76,13 @@ CUENTAS: tuple[Cuenta, ...] = (
            sesiones=("cred_gmail_token.json",),
            ayuda="Cliente OAuth «Aplicación de escritorio» del proyecto de Google Cloud. "
                  "Después, en «Cancelaciones», pulsa «Conectar Gmail»."),
+    Cuenta("respondio", "respond.io (WhatsApp)", "cred_respondio.json",
+           (Campo("token", "Token de la Developer API", secreto=True),
+            Campo("space_id", "ID del espacio")),
+           ayuda="Solo en este PC (no va en el instalador): da acceso a todos los WhatsApp. "
+                 "Se crea en respond.io → Settings → Integrations → Developer API del espacio "
+                 "VO (224963).",
+           obligatorios=("token",)),
     Cuenta("telegram", "Telegram (almacén)", "cred_telegram.json",
            (Campo("bot_token", "Token del bot", secreto=True),
             Campo("chat_id", "ID del grupo del almacén")),
