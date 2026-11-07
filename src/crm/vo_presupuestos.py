@@ -11,6 +11,9 @@ Capturado de verdad el 07/11/2026 (VO del usuario, con sus propios presupuestos)
 - Reactivar: ``GET /presupuestos/{id}/enable`` (GET que cambia datos: alarga
   ``fecha_expirado``).
 - Abrir: web ``/presupuesto/{id}``. Checkout: ``…/checkout/{checkout_id}``.
+- Factura (comprobado 07/11/2026): el presupuesto no trae la venta; se busca con
+  ``/ventas?search=<PVO-...>`` y se coge la venta con ``presupuesto_id`` = su id ->
+  ``factura_id`` -> ``/facturas/generate_pdf/{id}`` (URL S3 firmada) -> el PDF.
 - Mensaje predefinido: lo arma la web de VO sin llamar a nada (al pulsar el
   número del presupuesto); aquí se reproduce igual (texto real + su código).
 """
@@ -61,6 +64,33 @@ def pdf(sesion: vc.SesionVO, cli: httpx.Client, presupuesto_id: int | str) -> by
 
 def reactivar(sesion: vc.SesionVO, cli: httpx.Client, presupuesto_id: int | str) -> None:
     _pedir(sesion, cli, f"/presupuestos/{presupuesto_id}/enable")
+
+
+def venta_de(sesion: vc.SesionVO, cli: httpx.Client, p: dict) -> dict | None:
+    """La venta de VO que salió de este presupuesto (None si no se vendió)."""
+    if not p.get("es_venta"):
+        return None
+    try:
+        ventas = vc.lista_desde_respuesta(vc.buscar_ventas_por_pedido(sesion, cli, p.get("numero")))
+    except httpx.HTTPError as e:
+        raise PresupuestosError(f"VO: no se ha podido buscar la venta: {e}") from None
+    return next((v for v in ventas if str(v.get("presupuesto_id")) == str(p.get("id"))), None)
+
+
+def pdf_factura(sesion: vc.SesionVO, cli: httpx.Client, p: dict) -> tuple[str, bytes]:
+    """(nombre de fichero, PDF) de la factura de la venta del presupuesto."""
+    venta = venta_de(sesion, cli, p)
+    if not venta or not venta.get("factura_id"):
+        raise PresupuestosError(f"{p.get('numero')} no tiene factura en VO.")
+    try:
+        contenido = vc.descargar_pdf(vc.extraer_url_pdf(
+            vc.generar_pdf_factura(sesion, cli, venta["factura_id"])))
+    except httpx.HTTPError as e:
+        raise PresupuestosError(f"VO: no se ha podido descargar la factura: {e}") from None
+    if not contenido.lstrip().startswith(b"%PDF"):
+        raise PresupuestosError("VO no ha devuelto un PDF de la factura.")
+    codigo = vc.extraer_codigo_factura(venta) or f"factura-{venta['factura_id']}"
+    return f"Factura {codigo}.pdf", contenido
 
 
 # --- Datos para la pantalla ---------------------------------------------------------
@@ -179,8 +209,3 @@ def texto_disponible(p: dict, fichas: dict | None = None) -> str:
             frase += f" Garantía: {garantia}."
         partes.append(frase)
     return ("Hola, " + " ".join(partes)) if partes else ""
-
-
-def ultimo(presupuestos: list[dict]) -> dict | None:
-    return max(presupuestos, key=lambda p: str(p.get("created_at") or p.get("fecha") or ""),
-               default=None)

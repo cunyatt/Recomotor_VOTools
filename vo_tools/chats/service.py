@@ -375,6 +375,35 @@ def enviar(clave: str, texto: str, *, confirmado: bool, visto_hasta: str,
 
 
 # --- Enviar el presupuesto al cliente (pedido 07/11/2026) ---------------------------
+def enviar_pdf(clave: str, nombre: str, contenido: bytes, *,
+               cache: CacheChats | None = None,
+               lista: list[ConectorChat] | None = None) -> str:
+    """Envía un PDF (presupuesto o factura de VO) al cliente como archivo. Va por
+    el enlace temporal de Google Drive (como los adjuntos); el fichero local se
+    borra al terminar."""
+    import shutil
+    import tempfile
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    if not admite_adjuntos(conv):
+        raise ChatsError("Para enviar PDF a WhatsApp hace falta el permiso de Google Drive.")
+    con = _conector(conv.plataforma, lista)
+    carpeta = Path(tempfile.mkdtemp(prefix="votools_pdf_"))
+    try:
+        ruta = carpeta / nombre
+        ruta.write_bytes(contenido)
+        with httpx.Client(timeout=_TIMEOUT) as cli:
+            enviado = con.responder(cli, conv, "", [ruta])
+    finally:
+        shutil.rmtree(carpeta, ignore_errors=True)
+    for a in enviado.adjuntos:
+        a.local = ""
+    mensajes = cache.poner_mensajes(clave, [enviado])
+    _resumir(conv, mensajes)
+    cache.guardar()
+    return f"{nombre} enviado al cliente."
+
+
 def enviar_presupuesto(clave: str, presupuesto: dict, atendido_por: str, *,
                        cache: CacheChats | None = None,
                        lista: list[ConectorChat] | None = None) -> str:

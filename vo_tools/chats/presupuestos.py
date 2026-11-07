@@ -1,19 +1,19 @@
 """Pestaña «Presupuestos» de la pantalla Chats (pedido por el usuario 07/11/2026, en
 lugar de VO dentro de un navegador): al pulsar el nombre de un cliente de WhatsApp
 se listan sus presupuestos de VO (por teléfono) con las acciones de la web:
-abrir en el navegador, descargar el PDF, copiar el enlace del checkout,
-reactivar y copiar el mensaje predefinido (idéntico al que copia VO).
+abrir en el navegador, copiar el enlace del checkout, reactivar y copiar el
+mensaje predefinido (idéntico al que copia VO). Al cliente se le envía el
+presupuesto seleccionado (texto + fotos + mensaje) y los PDF del presupuesto y de
+su factura (cambio pedido el 07/11/2026).
 """
 
 from __future__ import annotations
 
 import webbrowser
-from pathlib import Path
 
 import httpx
 from PySide6.QtWidgets import (
     QApplication,
-    QFileDialog,
     QHBoxLayout,
     QLabel,
     QVBoxLayout,
@@ -40,9 +40,16 @@ def buscar(telefono: str) -> list[dict]:
     return _con_vo(vp.buscar_por_telefono, telefono)
 
 
-def descargar(presupuesto_id, destino: str) -> str:
-    Path(destino).write_bytes(_con_vo(vp.pdf, presupuesto_id))
-    return destino
+def enviar_pdf_presupuesto(clave_conv: str, p: dict) -> str:
+    from vo_tools.chats import service
+    return service.enviar_pdf(clave_conv, f"Presupuesto {p.get('numero')}.pdf",
+                              _con_vo(vp.pdf, p.get("id")))
+
+
+def enviar_pdf_factura(clave_conv: str, p: dict) -> str:
+    from vo_tools.chats import service
+    nombre, contenido = _con_vo(vp.pdf_factura, p)
+    return service.enviar_pdf(clave_conv, nombre, contenido)
 
 
 def reactivar(presupuesto_id) -> None:
@@ -85,19 +92,23 @@ class PresupuestosWidget(QWidget):
         lay.addWidget(self.tabla, 1)
         acciones = QHBoxLayout()
         self.btn_abrir = Button("Abrir en el navegador", "secundario", lambda: self.abrir())
-        self.btn_pdf = Button("Descargar PDF", "secundario", lambda: self.descargar_pdf())
         self.btn_checkout = Button("Copiar enlace del checkout", "secundario",
                                    lambda: self.copiar_checkout())
         self.btn_reactivar = Button("Reactivar", "secundario", lambda: self.reactivar())
         self.btn_mensaje = Button("Copiar mensaje", "secundario", lambda: self.copiar_mensaje())
-        # 1) disponible + km + garantía, 2) fotos del ERP, 3) mensaje (07/11/2026).
-        self.btn_enviar = Button("Enviar último presupuesto", "primario",
-                                 lambda: self.enviar_ultimo())
-        for b in (self.btn_abrir, self.btn_pdf, self.btn_checkout, self.btn_reactivar):
+        # Al cliente (07/11/2026): el presupuesto seleccionado = 1) disponible + km +
+        # garantía, 2) fotos del ERP, 3) mensaje; y los PDF del presupuesto / factura.
+        self._enviando = False
+        self.btn_pdf = Button("PDF Presupuesto", "secundario",
+                              lambda: self._enviar_pdf(enviar_pdf_presupuesto))
+        self.btn_factura = Button("PDF Factura", "secundario",
+                                  lambda: self._enviar_pdf(enviar_pdf_factura))
+        self.btn_enviar = Button("Enviar presupuesto", "primario", lambda: self.enviar())
+        for b in (self.btn_abrir, self.btn_checkout, self.btn_reactivar, self.btn_mensaje):
             acciones.addWidget(b)
         acciones.addStretch(1)
-        acciones.addWidget(self.btn_mensaje)
-        acciones.addWidget(self.btn_enviar)
+        for b in (self.btn_pdf, self.btn_factura, self.btn_enviar):
+            acciones.addWidget(b)
         lay.addLayout(acciones)
         self._botones()
 
@@ -137,11 +148,14 @@ class PresupuestosWidget(QWidget):
 
     def _botones(self) -> None:
         p = self.seleccionado()
-        for b in (self.btn_abrir, self.btn_pdf, self.btn_mensaje):
+        for b in (self.btn_abrir, self.btn_mensaje):
             b.setEnabled(p is not None)
         self.btn_checkout.setEnabled(bool(p and p.get("checkout_id")))
         self.btn_reactivar.setEnabled(bool(p and not p.get("es_venta")))
-        self.btn_enviar.setEnabled(bool(self.presupuestos and self.clave_conv))
+        al_cliente = bool(p and self.clave_conv and not self._enviando)
+        self.btn_enviar.setEnabled(al_cliente)
+        self.btn_pdf.setEnabled(al_cliente)
+        self.btn_factura.setEnabled(bool(al_cliente and p.get("es_venta")))
 
     def abrir(self) -> None:
         p = self.seleccionado()
@@ -160,17 +174,6 @@ class PresupuestosWidget(QWidget):
             QApplication.clipboard().setText(vp.mensaje_predefinido(p, usuario_vo()))
             self.info.mostrar(f"Mensaje de {p.get('numero')} copiado.", "ok")
 
-    def descargar_pdf(self) -> None:
-        p = self.seleccionado()
-        if not p:
-            return
-        destino, _ = QFileDialog.getSaveFileName(self, "Guardar presupuesto",
-                                                 f"{p.get('numero')}.pdf", "PDF (*.pdf)")
-        if destino:
-            run_in_thread(descargar, p.get("id"), destino,
-                          on_ok=lambda d: self.info.mostrar(f"Guardado en {d}", "ok"),
-                          on_error=self._fallo)
-
     def reactivar(self) -> None:
         p = self.seleccionado()
         if not p or not components.confirmar(
@@ -180,13 +183,31 @@ class PresupuestosWidget(QWidget):
         run_in_thread(reactivar, p.get("id"),
                       on_ok=lambda _r: self.buscar(self.telefono), on_error=self._fallo)
 
-    def enviar_ultimo(self) -> None:
+    # --- Envíos al cliente -------------------------------------------------------------
+    def _lanzar(self, texto: str, funcion, *args) -> None:
+        self._enviando = True
+        self._botones()
+        self.info.mostrar(texto, "info")
+        run_in_thread(funcion, *args, on_ok=self._enviado, on_error=self._no_enviado)
+
+    def _enviado(self, texto: str) -> None:
+        self._enviando = False
+        self.info.mostrar(texto, "ok")
+        self._botones()
+
+    def _no_enviado(self, exc: BaseException) -> None:
+        self._enviando = False
+        self._fallo(exc)
+        self._botones()
+
+    def enviar(self) -> None:
         from vo_tools.chats import service
-        p = vp.ultimo(self.presupuestos)
-        if not p or not self.clave_conv:
-            return
-        self.btn_enviar.setEnabled(False)
-        self.info.mostrar(f"Enviando {p.get('numero')}…", "info")
-        run_in_thread(service.enviar_presupuesto, self.clave_conv, p, usuario_vo(),
-                      on_ok=lambda texto: (self.info.mostrar(texto, "ok"), self._botones()),
-                      on_error=lambda e: (self._fallo(e), self._botones()))
+        p = self.seleccionado()
+        if p and self.clave_conv:
+            self._lanzar(f"Enviando {p.get('numero')}…", service.enviar_presupuesto,
+                         self.clave_conv, p, usuario_vo())
+
+    def _enviar_pdf(self, funcion) -> None:
+        p = self.seleccionado()
+        if p and self.clave_conv:
+            self._lanzar(f"Enviando el PDF de {p.get('numero')}…", funcion, self.clave_conv, p)

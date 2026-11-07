@@ -60,7 +60,67 @@ def test_pestana_presupuestos(qapp, monkeypatch):
     monkeypatch.setattr(pw.components, "confirmar", lambda *a: True)
     w.reactivar()
     assert llamadas[-1] == ("reactivar", (1,))
+    # Sin chat de WhatsApp no se puede enviar nada al cliente.
+    assert not (w.btn_enviar.isEnabled() or w.btn_pdf.isEnabled() or w.btn_factura.isEnabled())
+    w.buscar("680873140", "Marc", "respondio:1")
+    w._pintar([P, {**P, "id": 1, "numero": "PVO-1", "es_venta": True}])
+    # Se envía el SELECCIONADO, no el último; la factura solo si es venta.
+    assert w.btn_enviar.isEnabled() and w.btn_pdf.isEnabled() and not w.btn_factura.isEnabled()
+    w.tabla.selectRow(1)
+    assert w.btn_factura.isEnabled()
+    w.enviar()
+    assert llamadas[-1] == ("enviar_presupuesto", ("respondio:1", w.seleccionado(), "marc"))
+    assert not w.btn_enviar.isEnabled()                    # mientras se envía
+    w._enviado("ok")
+    w.btn_pdf.click()
+    assert llamadas[-1][0] == "enviar_pdf_presupuesto" and llamadas[-1][1][1]["id"] == 1
+    w._enviado("ok")
+    w.btn_factura.click()
+    assert llamadas[-1][0] == "enviar_pdf_factura"
     w.close()
+
+
+def test_pdf_factura_busca_la_venta_del_presupuesto(monkeypatch):
+    import pytest
+
+    vendido = {**P, "es_venta": True}
+    ventas = {"data": {"ventas": [{"presupuesto_id": 999, "factura_id": 1},
+                                  {"presupuesto_id": 80180, "factura_id": 77,
+                                   "numero": "VO-2625045"}]}}
+    monkeypatch.setattr(vp.vc, "buscar_ventas_por_pedido", lambda s, c, q: ventas)
+    monkeypatch.setattr(vp.vc, "generar_pdf_factura", lambda s, c, fid: {"url": f"https://s3/{fid}"})
+    monkeypatch.setattr(vp.vc, "extraer_url_pdf", lambda r: r["url"])
+    monkeypatch.setattr(vp.vc, "descargar_pdf", lambda url: b"%PDF-" + url.encode())
+    assert vp.pdf_factura(None, None, vendido) == ("Factura VO-2625045.pdf", b"%PDF-https://s3/77")
+    with pytest.raises(vp.PresupuestosError, match="no tiene factura"):
+        vp.pdf_factura(None, None, P)                      # no vendido
+
+
+def test_enviar_pdf_como_archivo_y_borra_el_temporal(tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+
+    from src.chats import cache as ch
+    from src.chats.modelo import SALIENTE, Capacidades, Conversacion, Mensaje
+    from vo_tools.chats import service
+    monkeypatch.setattr(service.drive, "disponible", lambda: True)
+    T = datetime(2026, 11, 7, tzinfo=timezone.utc)
+    vistos = []
+
+    class Rio:
+        clave, nombre = "respondio", "WhatsApp"
+        capacidades = Capacidades(True, True, "api", adjuntos=("archivo",))
+
+        def responder(self, cli, conv, texto, adjuntos=None):
+            ruta = adjuntos[0]
+            vistos.append((texto, ruta.name, ruta.read_bytes(), ruta))
+            return Mensaje("local-1", SALIENTE, texto, T)
+
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    cache.poner_conversaciones([Conversacion("respondio", "1", "Marc", fecha_ultimo=T)])
+    texto = service.enviar_pdf("respondio:1", "Presupuesto PVO-1.pdf", b"%PDF-1",
+                               cache=cache, lista=[Rio()])
+    assert vistos[0][:3] == ("", "Presupuesto PVO-1.pdf", b"%PDF-1")
+    assert not vistos[0][3].exists() and "PVO-1" in texto
 
 
 def test_texto_disponible_y_garantia_mecanica():
@@ -74,8 +134,6 @@ def test_texto_disponible_y_garantia_mecanica():
     assert vp.texto_disponible({"piezas": [motor]}, {"2": {"km": 144544}}) == (
         "Hola, tenemos disponible la pieza *MOTOR COMPLETO*. Kilometraje: 144.544 km. "
         "Garantía: 2 años o 40.000 km.")
-    assert vp.ultimo([{"created_at": "2026-01-01", "id": 1},
-                      {"created_at": "2026-05-01", "id": 2}])["id"] == 2
 
 
 def test_mecanica_por_tipo_de_pieza_no_por_nombre():
