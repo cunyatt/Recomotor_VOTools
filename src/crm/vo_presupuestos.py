@@ -105,6 +105,12 @@ def url_factura(sesion: vc.SesionVO, cli: httpx.Client, p: dict) -> tuple[str, s
     return vc.extraer_codigo_factura(venta) or f"factura {venta['factura_id']}", url
 
 
+def texto_pdf_presupuesto(p: dict) -> str:
+    """Va antes del PDF: WhatsApp lo muestra como «download.pdf» (usuario 07/11/2026:
+    se deja así y se avisa con un mensaje)."""
+    return f"Le pasamos el PDF del presupuesto *{p.get('numero')}*."
+
+
 # --- Datos para la pantalla ---------------------------------------------------------
 
 def url_presupuesto(p: dict) -> str:

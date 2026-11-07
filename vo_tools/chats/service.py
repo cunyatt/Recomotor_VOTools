@@ -375,12 +375,13 @@ def enviar(clave: str, texto: str, *, confirmado: bool, visto_hasta: str,
 
 
 # --- Enviar el presupuesto al cliente (pedido 07/11/2026) ---------------------------
-def enviar_pdf(clave: str, nombre: str, contenido: bytes, *,
+def enviar_pdf(clave: str, nombre: str, contenido: bytes, texto: str = "", *,
                cache: CacheChats | None = None,
                lista: list[ConectorChat] | None = None) -> str:
     """Envía un PDF (presupuesto o factura de VO) al cliente como archivo. Va por
     el enlace temporal de Google Drive (como los adjuntos); el fichero local se
-    borra al terminar."""
+    borra al terminar. respond.io lo nombra «download.pdf» (toma el final de la
+    URL de Drive), por eso ``texto`` (si hay) va antes diciendo qué es."""
     import shutil
     import tempfile
     cache = cache or CacheChats()
@@ -393,7 +394,7 @@ def enviar_pdf(clave: str, nombre: str, contenido: bytes, *,
         ruta = carpeta / nombre
         ruta.write_bytes(contenido)
         with httpx.Client(timeout=_TIMEOUT) as cli:
-            enviado = con.responder(cli, conv, "", [ruta])
+            enviado = con.responder(cli, conv, texto, [ruta])
     finally:
         shutil.rmtree(carpeta, ignore_errors=True)
     for a in enviado.adjuntos:

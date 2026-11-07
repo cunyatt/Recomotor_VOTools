@@ -158,9 +158,11 @@ def test_enviar_pdf_como_archivo_y_borra_el_temporal(tmp_path, monkeypatch):
 
     cache = ch.CacheChats(tmp_path / ch.FICHERO)
     cache.poner_conversaciones([Conversacion("respondio", "1", "Marc", fecha_ultimo=T)])
-    texto = service.enviar_pdf("respondio:1", "Presupuesto PVO-1.pdf", b"%PDF-1",
+    aviso = vp.texto_pdf_presupuesto({"numero": "PVO-1"})
+    assert aviso == "Le pasamos el PDF del presupuesto *PVO-1*."
+    texto = service.enviar_pdf("respondio:1", "Presupuesto PVO-1.pdf", b"%PDF-1", aviso,
                                cache=cache, lista=[Rio()])
-    assert vistos[0][:3] == ("", "Presupuesto PVO-1.pdf", b"%PDF-1")
+    assert vistos[0][:3] == (aviso, "Presupuesto PVO-1.pdf", b"%PDF-1")
     assert not vistos[0][3].exists() and "PVO-1" in texto
 
 

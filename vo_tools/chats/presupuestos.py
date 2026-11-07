@@ -43,7 +43,7 @@ def buscar(telefono: str) -> list[dict]:
 def enviar_pdf_presupuesto(clave_conv: str, p: dict) -> str:
     from vo_tools.chats import service
     return service.enviar_pdf(clave_conv, f"Presupuesto {p.get('numero')}.pdf",
-                              _con_vo(vp.pdf, p.get("id")))
+                              _con_vo(vp.pdf, p.get("id")), vp.texto_pdf_presupuesto(p))
 
 
 def enviar_pdf_factura(clave_conv: str, p: dict) -> str:
