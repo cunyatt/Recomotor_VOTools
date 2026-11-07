@@ -138,8 +138,9 @@ def _ajustes(tmp_path, **valores):
 
 @pytest.fixture
 def pantalla(qapp, tmp_path):
+    import copy
     cache = ch.CacheChats(tmp_path / ch.FICHERO)
-    cache.poner_conversaciones(list(CONVS))
+    cache.poner_conversaciones(copy.deepcopy(CONVS))   # cada prueba, sus propias copias
     p = w.ChatsWidget(cache=cache, auto=False,
                       ajustes=_ajustes(tmp_path, orden=w.ORDEN_PENDIENTES,
                                        equipo=w.EQUIPO_TODOS))
@@ -223,7 +224,7 @@ def test_borrador_por_conversacion_y_enviar_sin_confirmacion(pantalla, monkeypat
     from PySide6.QtGui import QKeyEvent
     salto = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
     pantalla.respuesta.keyPressEvent(salto)              # Mayús+Intro: salto de línea
-    assert chr(10) in pantalla.respuesta.toPlainText() and llamadas[-1] == "cargar_hilo"
+    assert chr(10) in pantalla.respuesta.toPlainText() and "enviar" not in llamadas
     intro = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier)
     pantalla.respuesta.keyPressEvent(intro)              # Intro: envía
     assert llamadas[-1] == "enviar" and not pantalla.btn_enviar.isEnabled()
@@ -262,3 +263,39 @@ def test_whatsapp_web_se_crea_solo_al_abrir_su_pestana(pantalla, monkeypatch):
     pantalla.pestanas.setCurrentIndex(0)
     pantalla.pestanas.setCurrentIndex(1)
     assert len(creados) == 1
+
+
+def test_html_comentario_con_menciones():
+    from src.chats.modelo import COMENTARIO
+    m = Mensaje("c-1", COMENTARIO, "Mira <esto> {{@user.7}} y {{@user.9}}", T0, autor="Ana")
+    html = w.html_hilo([m], {"7": "Gerard Palau"})
+    assert "Comentario interno" in html and "@Gerard Palau" in html and "@usuario" in html
+    assert "&lt;esto&gt;" in html and "{{@user" not in html
+
+
+def test_modo_comentario_y_menciones(pantalla, monkeypatch):
+    llamadas = []
+    monkeypatch.setattr(w, "run_in_thread",
+                        lambda f, *a, **k: llamadas.append((f.__name__, a, k)))
+    pantalla.tabla.selectRow(0)                                   # WhatsApp
+    pantalla._hilo_cargado("respondio:2", (None, [Mensaje("m1", ENTRANTE, "Hola", T0)]))
+    assert not pantalla.chk_comentario.isHidden()
+    pantalla._agentes_cargados([("7", "Gerard Palau", "Recambios")])
+    pantalla.chk_comentario.setChecked(True)
+    assert pantalla.btn_enviar.text() == "Comentar" and not pantalla.btn_mencionar.isHidden()
+    assert pantalla.chk_traducir.isHidden() and pantalla.btn_adjuntar.isHidden()
+    monkeypatch.setattr(w.QInputDialog, "getItem",
+                        lambda *a, **k: ("Recambios · Gerard Palau", True))
+    pantalla.respuesta.setPlainText("Mira esto ")
+    cursor = pantalla.respuesta.textCursor()
+    cursor.movePosition(cursor.MoveOperation.End)
+    pantalla.respuesta.setTextCursor(cursor)
+    pantalla.mencionar()
+    assert pantalla.respuesta.toPlainText() == "Mira esto @Gerard Palau "
+    pantalla.enviar()
+    nombre, args, _k = llamadas[-1]
+    assert nombre == "comentar" and args == ("respondio:2", "Mira esto {{@user.7}}")
+    # eBay no tiene comentarios.
+    pantalla._enviando = False
+    pantalla.tabla.selectRow(1)
+    assert pantalla.chk_comentario.isHidden() and pantalla.btn_enviar.text() == "Enviar"

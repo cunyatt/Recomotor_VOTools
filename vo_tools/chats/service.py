@@ -23,7 +23,15 @@ import httpx
 from src.chats import drive, medios, traduccion
 from src.chats.cache import CacheChats
 from src.chats.errores import SinCredencialesChatError
-from src.chats.modelo import ENTRANTE, SALIENTE, ConectorChat, Conversacion, Mensaje, ordenar
+from src.chats.modelo import (
+    COMENTARIO,
+    ENTRANTE,
+    SALIENTE,
+    ConectorChat,
+    Conversacion,
+    Mensaje,
+    ordenar,
+)
 
 INTERVALO_MINUTOS = 5          # decisión del usuario 07/11/2026
 _PRIMERA_CONSULTA = timedelta(days=14)   # sin caché: lo de las dos últimas semanas
@@ -202,7 +210,9 @@ def traducir_salida(texto: str, idioma: str,
 
 
 def _resumir(conv: Conversacion, mensajes: list[Mensaje]) -> None:
-    """El último mensaje del hilo manda sobre el resumen de la lista."""
+    """El último mensaje del hilo manda sobre el resumen de la lista. Los
+    comentarios internos no cuentan (no responden al cliente)."""
+    mensajes = [m for m in mensajes if m.direccion != COMENTARIO]
     if not mensajes:
         return
     ultimo = mensajes[-1]
@@ -262,6 +272,22 @@ def asignar(clave: str, agente: tuple[str, str, str] | None, *, confirmado: bool
             conv.extra["equipo"] = agente[2]
     cache.guardar()
     return conv
+
+
+def comentar(clave: str, texto: str, *, cache: CacheChats | None = None,
+             lista: list[ConectorChat] | None = None) -> Mensaje:
+    """Comentario interno en respond.io (``texto`` ya con ``{{@user.ID}}`` para las
+    menciones). No cambia «pendiente / respondida»."""
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    con = _conector(conv.plataforma, lista)
+    if not hasattr(con, "comentar"):
+        raise ChatsError(f"{con.nombre} no tiene comentarios internos.")
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        nuevo = con.comentar(cli, conv, texto)
+    cache.poner_mensajes(clave, [nuevo])
+    cache.guardar()
+    return nuevo
 
 
 def cerrar(clave: str, *, confirmado: bool, cache: CacheChats | None = None,

@@ -13,7 +13,7 @@ from src.chats import ebay as ce
 from src.chats import ebay_trading as et
 from src.chats import respondio as cr
 from src.chats.errores import ChatConectorError, SinCredencialesChatError
-from src.chats.modelo import ENTRANTE, SALIENTE, Capacidades, Conversacion, Mensaje
+from src.chats.modelo import COMENTARIO, ENTRANTE, SALIENTE, Capacidades, Conversacion, Mensaje
 from vo_tools.chats import service
 
 T0 = datetime(2026, 11, 7, 10, 0, tzinfo=timezone.utc)
@@ -523,26 +523,34 @@ def test_respondio_abiertas_y_pendiente_por_canales():
 def test_respondio_hilo_orden_autor_y_fecha_sin_status():
     vistos = []
     ts = int(T0.timestamp())
+    # Orden de la API: del más nuevo al más viejo (con un comentario interno en medio).
     mensajes = [
+        {"messageId": 40, "traffic": "outgoing", "message": {"type": "text", "text": "IA"},
+         "status": [{"value": "sent", "timestamp": ts + 400}], "sender": {"source": "ai_agent"}},
+        {"type": "comment", "commentId": 900, "contactId": 1, "mentionedUserIds": [7],
+         "text": "Mira esto {{@user.7}}", "attachments": [],
+         "sender": {"source": "user", "userId": 7}},
         {"messageId": 30, "traffic": "outgoing", "message": {"type": "text", "text": "Buenos días"},
          "status": [{"value": "sent", "timestamp": ts + 300}],
          "sender": {"source": "user", "userId": 7}},
-        {"messageId": 10, "traffic": "incoming", "message": {"type": "text", "text": "Hola"},
-         "status": [{"value": "delivered", "timestamp": (ts + 60) * 1000}], "sender": {}},
         {"messageId": 20, "traffic": "incoming",
          "message": {"type": "attachment", "attachment": {"type": "image", "url": "u"}},
          "sender": {}},
-        {"messageId": 40, "traffic": "outgoing", "message": {"type": "text", "text": "IA"},
-         "status": [{"value": "sent", "timestamp": ts + 400}], "sender": {"source": "ai_agent"}}]
+        {"messageId": 10, "traffic": "incoming", "message": {"type": "text", "text": "Hola"},
+         "status": [{"value": "delivered", "timestamp": (ts + 60) * 1000}], "sender": {}}]
     with _cli(_rio_handler(vistos, mensajes=mensajes)) as cli:
         hilo = _rio().mensajes(cli, Conversacion("respondio", "1", "Ana"))
-    assert [m.id_externo for m in hilo] == ["10", "20", "30", "40"]
+    assert [m.id_externo for m in hilo] == ["10", "20", "30", "c-900", "40"]
     assert hilo[0].fecha == T0 + timedelta(seconds=60)    # ms → s
-    assert hilo[1].fecha == hilo[0].fecha                  # sin status: la del anterior
+    # Sin status: la del anterior (+1 ms para que el orden no cambie al unir).
+    assert hilo[1].fecha == hilo[0].fecha + timedelta(milliseconds=1)
     assert hilo[1].texto == "" and hilo[1].adjuntos[0].tipo == "imagen"
     assert hilo[1].adjuntos[0].url == "u"
-    assert hilo[2].autor == "Gerard Palau" and hilo[3].autor == "Agente IA"
-    assert [m.direccion for m in hilo] == [ENTRANTE, ENTRANTE, SALIENTE, SALIENTE]
+    assert hilo[2].autor == "Gerard Palau" and hilo[4].autor == "Agente IA"
+    assert [m.direccion for m in hilo] == [ENTRANTE, ENTRANTE, SALIENTE, COMENTARIO, SALIENTE]
+    assert hilo[3].texto == "Mira esto {{@user.7}}" and hilo[3].autor == "Gerard Palau"
+    assert all(a.fecha < b.fecha for a, b in zip(hilo, hilo[1:]))
+    assert vistos[0][2]["includeComments"] == "true"
 
 
 def test_respondio_fechas_de_entrantes_como_la_api_real():
@@ -566,8 +574,10 @@ def test_respondio_fechas_de_entrantes_como_la_api_real():
         hilo = _rio().mensajes(cli, conv)
     assert [m.id_externo for m in hilo] == ["1", "3", "4", "5"]
     assert hilo[0].fecha == T0 + timedelta(minutes=1)     # sin fecha: la del siguiente
-    assert hilo[1].fecha == T0 + timedelta(minutes=1)     # el primer status (pending)
-    assert hilo[2].fecha == hilo[3].fecha == T0 + timedelta(minutes=30)  # lastIncoming
+    ms = timedelta(milliseconds=1)                        # empates: +1 ms, orden de la API
+    assert hilo[1].fecha == T0 + timedelta(minutes=1) + ms   # el primer status (pending)
+    assert hilo[2].fecha == T0 + timedelta(minutes=30)    # lastIncoming
+    assert hilo[3].fecha == hilo[2].fecha + ms
     assert hilo[2].texto.startswith("[mensaje que respond.io")
     assert hilo[0].autor == "" and hilo[0].direccion == ENTRANTE
 
@@ -717,3 +727,38 @@ def test_servicio_pasa_las_conocidas_al_conector(tmp_path):
     f.conocidas = []
     service.actualizar(cache, ahora=T0, lista=[f])
     assert [c.clave for c in f.conocidas] == ["ebay:pregunta-1"]
+
+
+def test_respondio_comentario_interno():
+    vistos = []
+
+    def handler(req):
+        vistos.append((req.url.path, json.loads(req.content)))
+        return httpx.Response(200, json={"contactId": 1, "text": json.loads(req.content)["text"],
+                                         "created_at": int(T0.timestamp())})
+    con = _rio()
+    with httpx.Client(transport=httpx.MockTransport(handler)) as cli:
+        m = con.comentar(cli, Conversacion("respondio", "1", "Ana"), " Revisa {{@user.7}} ")
+        with pytest.raises(ValueError, match="1000"):
+            con.comentar(cli, Conversacion("respondio", "1", "Ana"), "x" * 1001)
+    assert vistos == [("/v2/contact/id:1/comment", {"text": "Revisa {{@user.7}}"})]
+    assert m.direccion == COMENTARIO and m.fecha == T0 and m.id_externo.startswith("local-")
+
+
+def test_comentario_no_cambia_pendiente(tmp_path):
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    conv = _conv("respondio", "1", 0, ENTRANTE)
+    cache.poner_conversaciones([conv])
+
+    class ConComentarios:
+        clave, nombre = "respondio", "WhatsApp"
+        capacidades = Capacidades(True, True, "api")
+
+        def comentar(self, cli, c, texto):
+            return Mensaje("local-c1", COMENTARIO, texto, T0 + timedelta(minutes=5))
+
+    m = service.comentar("respondio:1", "nota", cache=cache, lista=[ConComentarios()])
+    assert m.direccion == COMENTARIO and cache.conversacion("respondio:1").pendiente
+    assert [x.id_externo for x in cache.mensajes["respondio:1"]] == ["local-c1"]
+    service._resumir(conv, [Mensaje("1", ENTRANTE, "hola", T0), m])
+    assert conv.pendiente and conv.ultimo_texto == "hola"     # el comentario no cuenta

@@ -12,6 +12,7 @@ borrador por conversación mientras se cambia de una a otra.
 from __future__ import annotations
 
 import html
+import re
 import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
@@ -39,6 +40,7 @@ from src.chats import traduccion
 from src.chats.modelo import (
     ARCHIVO,
     AUDIO,
+    COMENTARIO,
     ENTRANTE,
     IMAGEN,
     VIDEO,
@@ -160,18 +162,37 @@ def html_adjunto(a: Adjunto) -> str:
     return f"<a href='{url}'>{_ETIQUETA.get(a.tipo, _ETIQUETA[ARCHIVO])}{nombre}</a>"
 
 
-def html_hilo(mensajes: list[Mensaje]) -> str:
-    """Burbujas sencillas: cliente a la izquierda, nosotros a la derecha."""
+_MENCION = re.compile(r"\{\{@user\.(\d+)\}\}")
+
+
+def con_nombres(texto: str, nombres: dict[str, str] | None) -> str:
+    """``{{@user.ID}}`` (menciones de respond.io) → ``@Nombre``."""
+    return _MENCION.sub(lambda m: "@" + ((nombres or {}).get(m.group(1)) or "usuario"), texto)
+
+
+def html_hilo(mensajes: list[Mensaje], nombres: dict[str, str] | None = None) -> str:
+    """Burbujas sencillas: cliente a la izquierda, nosotros a la derecha y los
+    comentarios internos en el centro (en otro color)."""
     suave = theme.color("texto_suave").name()
     if not mensajes:
         return f"<p style='color:{suave}'>Sin mensajes.</p>"
     partes = []
     for m in mensajes:
+        if m.direccion == COMENTARIO:
+            fondo = theme.color("aviso_fondo").name()
+            texto = html.escape(con_nombres(m.texto, nombres)).replace(chr(10), "<br>")
+            partes.append(
+                f"<table width='100%' cellspacing='0' cellpadding='0'><tr><td align='center'>"
+                f"<table cellpadding='8' style='background:{fondo}; margin:4px 0'><tr><td>"
+                f"<span style='color:{suave}; font-size:11px'>📝 Comentario interno · "
+                f"{html.escape(m.autor or 'Equipo')} · {_hora(m.fecha)}</span><br>{texto}"
+                f"</td></tr></table></td></tr></table>")
+            continue
         nuestro = m.direccion != ENTRANTE
         fondo = theme.color("ok_fondo" if nuestro else "superficie_alt").name()
         alinear = "right" if nuestro else "left"
         quien = html.escape(m.autor or ("Nosotros" if nuestro else "Cliente"))
-        cuerpo = [html.escape(m.texto).replace("\n", "<br>")] if m.texto else []
+        cuerpo = [html.escape(m.texto).replace(chr(10), "<br>")] if m.texto else []
         if m.traduccion:
             etiqueta = (f"🌐 {traduccion.nombre(m.idioma)} → castellano" if not nuestro
                         else "🌐 Escrito en castellano")
@@ -224,6 +245,9 @@ class ChatsWidget(QWidget):
         self._actualizando = False
         self._enviando = False
         self._gestionando = False
+        self.nombres_agentes: dict[str, str] = {}          # id → nombre (respond.io)
+        self._agentes: list[tuple[str, str, str]] | None = None
+        self.menciones: dict[str, dict[str, str]] = {}     # conversación → {"@Nombre": id}
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(28, 24, 28, 24)
@@ -326,6 +350,12 @@ class ChatsWidget(QWidget):
         self.chk_traducir = QCheckBox("Traducir")
         self.chk_traducir.setChecked(True)
         botones.addWidget(self.chk_traducir)
+        # respond.io: comentario interno con menciones (pedido 07/11/2026).
+        self.chk_comentario = QCheckBox("Comentario interno")
+        self.chk_comentario.toggled.connect(lambda _v: self._botones())
+        botones.addWidget(self.chk_comentario)
+        self.btn_mencionar = Button("Mencionar…", "secundario", lambda: self.mencionar())
+        botones.addWidget(self.btn_mencionar)
         self.btn_enviar = Button("Enviar", "primario", lambda: self.enviar())
         botones.addWidget(self.btn_enviar)
         dlay.addLayout(botones)
@@ -359,7 +389,7 @@ class ChatsWidget(QWidget):
         """El hilo lleva colores del tema en su HTML: se vuelve a pintar."""
         if self.actual is not None:
             self.hilo.setHtml(html_hilo(self.mensajes or self.cache.mensajes.get(
-                self.actual, [])))
+                self.actual, []), self.nombres_agentes))
 
     # --- Lista ----------------------------------------------------------------
     def _poner_equipos(self, elegido: str) -> None:
@@ -452,6 +482,7 @@ class ChatsWidget(QWidget):
         self.respuesta.setPlainText(self.borradores.get(clave or "", ""))
         self.respuesta.blockSignals(False)
         self.chk_traducir.setChecked(True)   # cada conversación empieza traduciendo
+        self.chk_comentario.setChecked(False)
         if conv is None:
             self.titulo.setText("Elige una conversación")
             self.detalle.setText("")
@@ -465,7 +496,7 @@ class ChatsWidget(QWidget):
             extra.append(f"Asignado a {conv.extra['asignado']}{equipo}")
         self.detalle.setText("  ·  ".join(x for x in extra if x))
         guardados = self.cache.mensajes.get(conv.clave, [])
-        self.hilo.setHtml(html_hilo(guardados) if guardados else "Cargando mensajes…")
+        self.hilo.setHtml(html_hilo(guardados, self.nombres_agentes) if guardados else "Cargando mensajes…")
         self._botones()
         run_in_thread(service.cargar_hilo, conv.clave, self.cache,
                       on_ok=lambda r, k=conv.clave: self._hilo_cargado(k, r),
@@ -477,10 +508,15 @@ class ChatsWidget(QWidget):
         _conv, mensajes = resultado
         self.mensajes = mensajes
         self.visto_hasta = service.ultimo_id(mensajes)
-        self.hilo.setHtml(html_hilo(mensajes))
+        self.hilo.setHtml(html_hilo(mensajes, self.nombres_agentes))
         self.hilo.verticalScrollBar().setValue(self.hilo.verticalScrollBar().maximum())
         if _conv is not None and _conv.extra.get("error_traduccion"):
             self.info.mostrar(f"Sin traducción: {_conv.extra['error_traduccion']}", "aviso")
+        if self._agentes is None and service.gestionable(self._conv_actual()):
+            # Nombres de los agentes para las menciones de los comentarios (una vez).
+            self._agentes = []
+            run_in_thread(service.agentes, "respondio", on_ok=self._agentes_cargados,
+                          on_error=lambda _e: setattr(self, "_agentes", None))
         self._botones()
 
     def _fallo_hilo(self, clave: str, exc: BaseException) -> None:
@@ -586,7 +622,14 @@ class ChatsWidget(QWidget):
             service.admite_adjuntos(conv) and self._adjuntos_actuales()))
         listo = bool(conv and self.mensajes and hay_algo and not self._enviando)
         self.btn_enviar.setEnabled(listo)
-        traducir = service.hay_que_traducir(conv)
+        comentando = self._comentando()
+        self.chk_comentario.setVisible(gestionable)
+        self.btn_mencionar.setVisible(comentando)
+        self.btn_enviar.setText("Comentar" if comentando else "Enviar")
+        self.respuesta.setPlaceholderText(
+            "Comentario interno: solo lo ve el equipo. «Mencionar…» avisa a alguien."
+            if comentando else "Escribe la respuesta. Intro envía; Mayús+Intro, salto de línea.")
+        traducir = service.hay_que_traducir(conv) and not comentando
         self.chk_traducir.setVisible(traducir)
         if traducir:
             self.chk_traducir.setText(
@@ -594,7 +637,7 @@ class ChatsWidget(QWidget):
         adjuntar = service.admite_adjuntos(conv)
         # WhatsApp sin permiso de Drive: se ve, desactivado, y explica qué falta.
         self.btn_adjuntar.setVisible(bool(conv and conv.plataforma in
-                                          service.ADJUNTOS_ENVIABLES))
+                                          service.ADJUNTOS_ENVIABLES) and not comentando)
         self.btn_adjuntar.setEnabled(adjuntar and not self._enviando)
         self.btn_adjuntar.setToolTip(
             "" if adjuntar else "Para enviar archivos por WhatsApp, en «Correos» pulsa "
@@ -633,9 +676,69 @@ class ChatsWidget(QWidget):
     def _traducir_activo(self, conv: Conversacion | None) -> bool:
         return bool(service.hay_que_traducir(conv) and self.chk_traducir.isChecked())
 
+    def _comentando(self) -> bool:
+        return bool(self.chk_comentario.isChecked()
+                    and service.gestionable(self._conv_actual()))
+
+    def texto_comentario(self, texto: str) -> str:
+        """«@Nombre» elegidos con «Mencionar…» → ``{{@user.ID}}`` (respond.io)."""
+        for etiqueta, uid in sorted(self.menciones.get(self.actual or "", {}).items(),
+                                    key=lambda x: -len(x[0])):
+            texto = texto.replace(etiqueta, f"{{{{@user.{uid}}}}}")
+        return texto
+
+    def mencionar(self) -> None:
+        if self._agentes is None:
+            run_in_thread(service.agentes, "respondio",
+                          on_ok=lambda ags: (self._agentes_cargados(ags), self.mencionar()),
+                          on_error=self._fallo_gestion)
+            return
+        opciones = [f"{eq} · {nombre}" if eq else nombre for _, nombre, eq in self._agentes]
+        elegido, ok = QInputDialog.getItem(self, "Mencionar", "¿A quién avisas?",
+                                           opciones, 0, False)
+        if not ok or self.actual is None:
+            return
+        uid, nombre, _eq = self._agentes[opciones.index(elegido)]
+        etiqueta = f"@{nombre}"
+        self.menciones.setdefault(self.actual, {})[etiqueta] = uid
+        self.respuesta.insertPlainText(etiqueta + " ")
+        self.respuesta.setFocus()
+
+    def _agentes_cargados(self, agentes: list[tuple[str, str, str]]) -> None:
+        self._agentes = agentes
+        self.nombres_agentes = {uid: nombre for uid, nombre, _ in agentes}
+        if self.actual is not None:
+            self.hilo.setHtml(html_hilo(self.mensajes or self.cache.mensajes.get(
+                self.actual, []), self.nombres_agentes))
+
+    def _comentar(self, conv: Conversacion, texto: str) -> None:
+        self._enviando = True
+        self._botones()
+        run_in_thread(service.comentar, conv.clave, self.texto_comentario(texto),
+                      cache=self.cache,
+                      on_ok=lambda m, k=conv.clave: self._comentado(k),
+                      on_error=lambda e, k=conv.clave: self._fallo_envio(k, e))
+
+    def _comentado(self, clave: str) -> None:
+        self._enviando = False
+        self.borradores.pop(clave, None)
+        self.menciones.pop(clave, None)
+        if clave == self.actual:
+            self.respuesta.blockSignals(True)
+            self.respuesta.clear()
+            self.respuesta.blockSignals(False)
+            self.mensajes = self.cache.mensajes.get(clave, [])
+            self.hilo.setHtml(html_hilo(self.mensajes, self.nombres_agentes))
+            self.hilo.verticalScrollBar().setValue(self.hilo.verticalScrollBar().maximum())
+        self._botones()
+        self.info.mostrar("Comentario añadido.", "ok")
+
     def enviar(self, forzar: bool = False) -> None:
         conv = self._conv_actual()
         texto = self.respuesta.toPlainText().strip()
+        if conv is not None and texto and self._comentando() and not self._enviando:
+            self._comentar(conv, texto)
+            return
         rutas = self._adjuntos_actuales() if service.admite_adjuntos(conv) else []
         if conv is None or not (texto or rutas) or self._enviando:
             return
@@ -680,7 +783,7 @@ class ChatsWidget(QWidget):
             self.respuesta.blockSignals(False)
             self.mensajes = self.cache.mensajes.get(clave, [])
             self.visto_hasta = service.ultimo_id(self.mensajes)
-            self.hilo.setHtml(html_hilo(self.mensajes))
+            self.hilo.setHtml(html_hilo(self.mensajes, self.nombres_agentes))
         self._pintar_lista()
         self._botones()
         self.info.mostrar("Mensaje enviado.", "ok")
@@ -690,7 +793,7 @@ class ChatsWidget(QWidget):
         self._botones()
         if isinstance(exc, service.YaRespondidaError) and clave == self.actual:
             self.mensajes = self.cache.mensajes.get(clave, [])
-            self.hilo.setHtml(html_hilo(self.mensajes))
+            self.hilo.setHtml(html_hilo(self.mensajes, self.nombres_agentes))
             if components.confirmar(self, "Ya han respondido",
                                     f"{exc}\n\n¿Enviar tu mensaje igualmente?"):
                 self.visto_hasta = service.ultimo_id(self.mensajes)
