@@ -41,6 +41,7 @@ FICHEROS_COMPARTIDOS: tuple[str, ...] = (
     "cred_ebay.json",             # API de eBay (seguimiento de envíos)
     "cred_gmail_cliente.json",    # cliente OAuth de Google Cloud (Cancelaciones)
     "cred_telegram.json",         # bot del grupo del almacén (Consultas almacén)
+    "cred_deepl.json",            # traducciones de los chats
     "cred_actualizaciones.json",  # token de solo lectura de VOTools-releases
 )
 

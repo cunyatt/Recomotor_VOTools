@@ -18,6 +18,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -34,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.chats.cache import CacheChats
+from src.chats import traduccion
 from src.chats.modelo import (
     ARCHIVO,
     AUDIO,
@@ -170,6 +172,11 @@ def html_hilo(mensajes: list[Mensaje]) -> str:
         alinear = "right" if nuestro else "left"
         quien = html.escape(m.autor or ("Nosotros" if nuestro else "Cliente"))
         cuerpo = [html.escape(m.texto).replace("\n", "<br>")] if m.texto else []
+        if m.traduccion:
+            etiqueta = (f"🌐 {traduccion.nombre(m.idioma)} → castellano" if not nuestro
+                        else "🌐 Escrito en castellano")
+            cuerpo.append(f"<span style='color:{suave}'>{etiqueta}:</span> "
+                          f"<i>{html.escape(m.traduccion).replace(chr(10), '<br>')}</i>")
         cuerpo += [html_adjunto(a) for a in m.adjuntos]
         partes.append(
             f"<table width='100%' cellspacing='0' cellpadding='0'><tr><td align='{alinear}'>"
@@ -294,6 +301,10 @@ class ChatsWidget(QWidget):
         self.btn_adjuntar = Button("Adjuntar imágenes…", "secundario",
                                    lambda: self.elegir_adjuntos())
         botones.addWidget(self.btn_adjuntar)
+        # DeepL: lo escrito en castellano se envía en el idioma del cliente (07/11/2026).
+        self.chk_traducir = QCheckBox("Traducir")
+        self.chk_traducir.setChecked(True)
+        botones.addWidget(self.chk_traducir)
         self.btn_enviar = Button("Enviar", "primario", lambda: self.enviar())
         botones.addWidget(self.btn_enviar)
         dlay.addLayout(botones)
@@ -419,6 +430,7 @@ class ChatsWidget(QWidget):
         self.respuesta.blockSignals(True)
         self.respuesta.setPlainText(self.borradores.get(clave or "", ""))
         self.respuesta.blockSignals(False)
+        self.chk_traducir.setChecked(True)   # cada conversación empieza traduciendo
         if conv is None:
             self.titulo.setText("Elige una conversación")
             self.detalle.setText("")
@@ -446,6 +458,8 @@ class ChatsWidget(QWidget):
         self.visto_hasta = service.ultimo_id(mensajes)
         self.hilo.setHtml(html_hilo(mensajes))
         self.hilo.verticalScrollBar().setValue(self.hilo.verticalScrollBar().maximum())
+        if _conv is not None and _conv.extra.get("error_traduccion"):
+            self.info.mostrar(f"Sin traducción: {_conv.extra['error_traduccion']}", "aviso")
         self._botones()
 
     def _fallo_hilo(self, clave: str, exc: BaseException) -> None:
@@ -551,6 +565,11 @@ class ChatsWidget(QWidget):
             service.admite_adjuntos(conv) and self._adjuntos_actuales()))
         listo = bool(conv and self.mensajes and hay_algo and not self._enviando)
         self.btn_enviar.setEnabled(listo)
+        traducir = service.hay_que_traducir(conv)
+        self.chk_traducir.setVisible(traducir)
+        if traducir:
+            self.chk_traducir.setText(
+                f"Enviar en {traduccion.nombre(str(conv.extra.get('idioma') or ''))}")
         adjuntar = service.admite_adjuntos(conv)
         self.btn_adjuntar.setVisible(adjuntar)
         self.btn_adjuntar.setEnabled(adjuntar and not self._enviando)
@@ -585,26 +604,57 @@ class ChatsWidget(QWidget):
         self.adjuntos.pop(self.actual or "", None)
         self._botones()
 
+    def _traducir_activo(self, conv: Conversacion | None) -> bool:
+        return bool(service.hay_que_traducir(conv) and self.chk_traducir.isChecked())
+
     def enviar(self, forzar: bool = False) -> None:
         conv = self._conv_actual()
         texto = self.respuesta.toPlainText().strip()
         rutas = self._adjuntos_actuales() if service.admite_adjuntos(conv) else []
         if conv is None or not (texto or rutas) or self._enviando:
             return
+        if texto and self._traducir_activo(conv):
+            # Primero la traducción (en segundo plano); luego se confirma viendo las dos.
+            self._enviando = True
+            self._botones()
+            idioma = str(conv.extra.get("idioma") or "")
+            run_in_thread(service.traducir_salida, texto, idioma,
+                          on_ok=lambda t, k=conv.clave: self._confirmar_y_enviar(
+                              k, t, texto, rutas, forzar),
+                          on_error=lambda e, k=conv.clave: self._fallo_envio(k, e))
+            return
+        self._confirmar_y_enviar(conv.clave, texto, "", rutas, forzar)
+
+    def _confirmar_y_enviar(self, clave: str, texto: str, original: str, rutas: list[str],
+                            forzar: bool) -> None:
+        """``texto`` = lo que recibirá el cliente; ``original`` = lo escrito en
+        castellano si ``texto`` es su traducción."""
+        self._enviando = False
+        conv = self.cache.conversacion(clave)
+        if conv is None or clave != self.actual:
+            self._botones()
+            return
         if not forzar:
-            vista = (texto if len(texto) <= 400 else texto[:400] + "…") or "(sin texto)"
+            def corto(t: str) -> str:
+                return (t if len(t) <= 400 else t[:400] + "…") or "(sin texto)"
             con_imagenes = f"\n\n+ {len(rutas)} imagen(es)" if rutas else ""
+            if original:
+                cuerpo = (f"Escrito:\n{corto(original)}\n\nSe enviará en "
+                          f"{traduccion.nombre(str(conv.extra.get('idioma') or ''))}:\n"
+                          f"{corto(texto)}")
+            else:
+                cuerpo = corto(texto)
             if not components.confirmar(
                     self, "Enviar mensaje",
                     f"Se enviará a {conv.cliente} por {nombre_plataforma(conv.plataforma)}:"
-                    f"\n\n{vista}{con_imagenes}"):
+                    f"\n\n{cuerpo}{con_imagenes}"):
+                self._botones()
                 return
         self._enviando = True
         self._botones()
-        clave = conv.clave
         run_in_thread(service.enviar, clave, texto, confirmado=True,
                       visto_hasta=self.visto_hasta, forzar=forzar, adjuntos=list(rutas),
-                      cache=self.cache,
+                      original=original, cache=self.cache,
                       on_ok=lambda m, k=clave: self._enviado(k, m),
                       on_error=lambda e, k=clave: self._fallo_envio(k, e))
 

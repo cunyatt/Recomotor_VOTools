@@ -40,8 +40,9 @@ def test_ebay_respondida_desaparece_salvo_la_abierta():
 
 @pytest.fixture(autouse=True)
 def _medios_en_tmp(monkeypatch, tmp_path):
-    from src.chats import medios
+    from src.chats import medios, traduccion
     monkeypatch.setattr(medios, "appdata_dir", lambda: tmp_path)
+    monkeypatch.setattr(traduccion, "appdata_dir", lambda: tmp_path)   # sin clave de DeepL
 
 
 def test_html_de_adjuntos(tmp_path):

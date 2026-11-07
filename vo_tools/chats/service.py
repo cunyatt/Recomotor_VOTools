@@ -20,10 +20,10 @@ from typing import Callable
 
 import httpx
 
-from src.chats import medios
+from src.chats import medios, traduccion
 from src.chats.cache import CacheChats
 from src.chats.errores import SinCredencialesChatError
-from src.chats.modelo import SALIENTE, ConectorChat, Conversacion, Mensaje, ordenar
+from src.chats.modelo import ENTRANTE, SALIENTE, ConectorChat, Conversacion, Mensaje, ordenar
 
 INTERVALO_MINUTOS = 5          # decisión del usuario 07/11/2026
 _PRIMERA_CONSULTA = timedelta(days=14)   # sin caché: lo de las dos últimas semanas
@@ -121,9 +121,58 @@ def cargar_hilo(clave: str, cache: CacheChats | None = None,
     with httpx.Client(timeout=_TIMEOUT) as cli:
         mensajes = cache.poner_mensajes(clave, con.mensajes(cli, conv))
         medios.descargar_imagenes(cli, mensajes)   # miniaturas para pintarlas en el hilo
+        traducir_hilo(cli, conv, mensajes)
     _resumir(conv, mensajes)
     cache.guardar()
     return conv, mensajes
+
+
+# --- Traducciones (DeepL) --------------------------------------------------------
+
+MAX_TRADUCIR_POR_HILO = 30       # los más recientes sin traducir (coste de DeepL)
+
+
+def traducir_hilo(cli: httpx.Client, conv: Conversacion, mensajes: list[Mensaje],
+                  traductor: traduccion.Traductor | None = None) -> None:
+    """Traduce al castellano los mensajes del cliente que aún no tienen idioma y
+    deja en ``conv.extra["idioma"]`` el idioma del cliente (el de su último
+    mensaje). Si DeepL no está configurado o falla, el hilo se ve igual."""
+    conv.extra.pop("error_traduccion", None)
+    pendientes = [m for m in mensajes if m.direccion == ENTRANTE and m.texto.strip()
+                  and not m.idioma][-MAX_TRADUCIR_POR_HILO:]
+    if pendientes:
+        try:
+            traductor = traductor or traduccion.Traductor()
+            hechos = traductor.traducir(cli, [m.texto for m in pendientes],
+                                        traduccion.CASTELLANO)
+        except SinCredencialesChatError:
+            hechos = []
+        except Exception as e:  # noqa: BLE001 — sin traducción, pero el hilo se ve
+            conv.extra["error_traduccion"] = str(e)
+            hechos = []
+        for m, (texto, idioma) in zip(pendientes, hechos):
+            m.idioma = idioma or "?"
+            m.traduccion = "" if idioma == traduccion.CASTELLANO else texto
+    del_cliente = [m.idioma for m in mensajes if m.direccion == ENTRANTE
+                   and m.idioma not in ("", "?")]
+    if del_cliente:
+        conv.extra["idioma"] = del_cliente[-1]
+
+
+def hay_que_traducir(conv: Conversacion | None) -> bool:
+    """Cliente con idioma conocido distinto del castellano y DeepL configurado."""
+    idioma = (conv.extra.get("idioma") if conv else "") or ""
+    return bool(idioma and idioma != traduccion.CASTELLANO and traduccion.disponible())
+
+
+def traducir_salida(texto: str, idioma: str,
+                    traductor: traduccion.Traductor | None = None) -> str:
+    """Nuestro texto (castellano) → idioma del cliente."""
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        traductor = traductor or traduccion.Traductor()
+        ((traducido, _),) = traductor.traducir(cli, [texto], idioma,
+                                               origen=traduccion.CASTELLANO)
+    return traducido
 
 
 def _resumir(conv: Conversacion, mensajes: list[Mensaje]) -> None:
@@ -216,11 +265,12 @@ def admite_adjuntos(conv: Conversacion | None) -> bool:
 
 
 def enviar(clave: str, texto: str, *, confirmado: bool, visto_hasta: str,
-           forzar: bool = False, adjuntos: list[str] | None = None,
+           forzar: bool = False, adjuntos: list[str] | None = None, original: str = "",
            cache: CacheChats | None = None,
            lista: list[ConectorChat] | None = None) -> Mensaje:
     """``visto_hasta`` = id del último mensaje que tenía la pantalla al escribir;
-    ``adjuntos`` = rutas de ficheros del PC."""
+    ``adjuntos`` = rutas de ficheros del PC; ``original`` = lo escrito en castellano
+    cuando ``texto`` es su traducción al idioma del cliente."""
     if not confirmado:
         raise ChatsError("Falta confirmar el envío.")
     texto = (texto or "").strip()
@@ -243,6 +293,9 @@ def enviar(clave: str, texto: str, *, confirmado: bool, visto_hasta: str,
                                     f"«{otros[-1].texto[:120]}». Revisa antes de enviar.")
         enviado = (con.responder(cli, conv, texto, rutas) if rutas
                    else con.responder(cli, conv, texto))
+    if original and original.strip() != texto:
+        enviado.traduccion = original.strip()
+        enviado.idioma = str(conv.extra.get("idioma") or "")
     mensajes = cache.poner_mensajes(clave, [enviado])
     _resumir(conv, mensajes)
     cache.guardar()

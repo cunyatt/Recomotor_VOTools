@@ -94,8 +94,9 @@ def test_las_compartidas_son_las_de_los_clientes():
     from vo_tools import actualizador
     nombres = {m._cred_path().name for m in (ec, fc, oc, ov, pro, rp)}
     import src.marketplaces.ebay.client as ebay
+    from src.chats import traduccion
     assert nombres | {actualizador.FICHERO_TOKEN, tg.FICHERO, gmail.FICHERO_CLIENTE,
-                       ebay.FICHERO} == set(cb.FICHEROS_COMPARTIDOS)
+                       ebay.FICHERO, traduccion.FICHERO} == set(cb.FICHEROS_COMPARTIDOS)
     assert vc._cred_path().name not in cb.FICHEROS_COMPARTIDOS
 
 

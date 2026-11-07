@@ -83,6 +83,11 @@ CUENTAS: tuple[Cuenta, ...] = (
                  "Se crea en respond.io → Settings → Integrations → Developer API del espacio "
                  "VO (224963).",
            obligatorios=("token",)),
+    Cuenta("deepl", "DeepL (traducciones)", "cred_deepl.json",
+           (Campo("api_key", "Clave de la API", secreto=True),),
+           ayuda="Para traducir los chats. Se saca en deepl.com → Cuenta → Clave de API "
+                 "(las del plan gratuito acaban en :fx).",
+           obligatorios=("api_key",)),
     Cuenta("telegram", "Telegram (almacén)", "cred_telegram.json",
            (Campo("bot_token", "Token del bot", secreto=True),
             Campo("chat_id", "ID del grupo del almacén")),
