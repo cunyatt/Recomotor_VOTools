@@ -321,11 +321,26 @@ def test_telefono_se_copia_y_el_nombre_abre_vo(pantalla, monkeypatch):
     pantalla._enlace_cabecera("tel:")
     from PySide6.QtWidgets import QApplication
     assert QApplication.clipboard().text() == "+34680873140"
+    # El nombre abre la pestaña «VO» de VOTools y busca el teléfono (sin +34).
+    import vo_tools.chats.vo_web as vw
+    from PySide6.QtWidgets import QLabel
+
+    buscados = []
+
+    class VOFalso(QLabel):
+        pendiente = ""
+
+        def __init__(self):
+            super().__init__("vo")
+
+        def buscar_presupuestos(self, texto):
+            buscados.append(texto)
+
+    monkeypatch.setattr(vw, "VOWeb", VOFalso)
     pantalla._enlace_cabecera("vo:")
-    # VO no lee la búsqueda de la dirección: se abre la lista y el número va al
-    # portapapeles en su formato (sin +34).
-    assert abiertas == ["https://ventaonline.recomotor.com/presupuestos/1"]
-    assert QApplication.clipboard().text() == "680873140"
+    assert pantalla.pestanas.currentIndex() == 2
+    assert isinstance(pantalla.pestanas.widget(2), VOFalso)
+    assert buscados[-1] == "680873140" and abiertas == []
     # eBay: sin teléfono, sin enlaces.
     pantalla.tabla.selectRow(1)
     assert "href=" not in pantalla.titulo.text()
@@ -337,3 +352,10 @@ def test_telefono_en_formato_de_vo():
     assert w.telefono_vo("351913329932") == "+351913329932"
     c = Conversacion("respondio", "1", "Ana", referencia="ana@x.com")
     assert w.telefono_de(c) == "" and w.telefono_de(None) == ""
+
+
+def test_script_de_busqueda_en_vo():
+    import vo_tools.chats.vo_web as vw
+    js = vw.script_busqueda('6808"73140')
+    assert 'input[name="searcher"]' in js and '"6808\\"73140"' in js
+    assert "Enter" in js and vw.URL_PRESUPUESTOS.endswith("/presupuestos/1")

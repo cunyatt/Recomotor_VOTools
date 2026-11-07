@@ -344,6 +344,9 @@ class ChatsWidget(QWidget):
         self.pestanas.addTab(bandeja, "Bandeja")
         self.whatsapp_web: QWidget | None = None
         self.pestanas.addTab(QWidget(), "WhatsApp Web")
+        # VO dentro de VOTools (07/11/2026): se crea al abrirla o al pulsar un nombre.
+        self.vo_web: QWidget | None = None
+        self.pestanas.addTab(QWidget(), "VO")
         self.pestanas.currentChanged.connect(self._pestana)
         lay.addWidget(self.pestanas, 1)
 
@@ -463,15 +466,32 @@ class ChatsWidget(QWidget):
             QTimer.singleShot(0, self.actualizar)
 
     # --- Pestañas y tema ---------------------------------------------------------
+    def _poner_pestana(self, indice: int, w: QWidget, titulo: str) -> None:
+        self.pestanas.blockSignals(True)
+        self.pestanas.removeTab(indice)
+        self.pestanas.insertTab(indice, w, titulo)
+        self.pestanas.setCurrentIndex(indice)
+        self.pestanas.blockSignals(False)
+
     def _pestana(self, indice: int) -> None:
         if indice == 1 and self.whatsapp_web is None:
             from vo_tools.chats.whatsapp_web import WhatsAppWeb
             self.whatsapp_web = WhatsAppWeb()
-            self.pestanas.blockSignals(True)
-            self.pestanas.removeTab(1)
-            self.pestanas.insertTab(1, self.whatsapp_web, "WhatsApp Web")
-            self.pestanas.setCurrentIndex(1)
-            self.pestanas.blockSignals(False)
+            self._poner_pestana(1, self.whatsapp_web, "WhatsApp Web")
+        elif indice == 2:
+            self._abrir_vo()
+
+    def _abrir_vo(self):
+        """La pestaña «VO» (creada la primera vez) y la deja delante."""
+        if self.vo_web is None:
+            from vo_tools.chats.vo_web import VOWeb
+            self.vo_web = VOWeb()
+            self._poner_pestana(2, self.vo_web, "VO")
+            if not getattr(self.vo_web, "pendiente", ""):
+                self.vo_web.buscar_presupuestos("")
+        else:
+            self.pestanas.setCurrentIndex(2)
+        return self.vo_web
 
     def al_cambiar_tema(self) -> None:
         """El hilo lleva colores del tema en su HTML: se vuelve a pintar."""
@@ -612,10 +632,8 @@ class ChatsWidget(QWidget):
             QApplication.clipboard().setText(telefono)
             self.info.mostrar(f"Teléfono {telefono} copiado.", "ok")
         elif enlace.startswith("vo:"):
-            QApplication.clipboard().setText(telefono_vo(telefono))
-            webbrowser.open(URL_VO_PRESUPUESTOS)
-            self.info.mostrar(f"Abriendo Presupuestos en VO: pega {telefono_vo(telefono)} "
-                              "(Ctrl+V) en su buscador.", "ok")
+            # Pestaña «VO» de VOTools: abre Presupuestos y busca el teléfono solo.
+            self._abrir_vo().buscar_presupuestos(telefono_vo(telefono))
 
     def _hilo_cargado(self, clave: str, resultado) -> None:
         if clave != self.actual:
