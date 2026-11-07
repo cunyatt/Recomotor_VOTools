@@ -60,9 +60,10 @@ class ResultadoActualizacion:
 
 def _fabricas() -> list[tuple[str, Callable[[], ConectorChat]]]:
     """(nombre, crear) de cada plataforma. ``crear`` lanza si faltan credenciales."""
-    from src.chats import ebay, respondio
+    from src.chats import ebay, ecooparts, respondio
     return [("WhatsApp (respond.io)", respondio.ConectorRespondio),
-            ("eBay", ebay.ConectorEbay)]
+            ("eBay", ebay.ConectorEbay),
+            ("Ecooparts", ecooparts.ConectorEcooparts)]
 
 
 def conectores() -> tuple[list[ConectorChat], list[str]]:
