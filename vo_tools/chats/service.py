@@ -129,17 +129,30 @@ def cargar_hilo(clave: str, cache: CacheChats | None = None,
 
 # --- Traducciones (DeepL) --------------------------------------------------------
 
-MAX_TRADUCIR_POR_HILO = 30       # los más recientes sin traducir (coste de DeepL)
+MAX_TRADUCIR_POR_HILO = 5        # coste de DeepL (decisión del usuario 07/11/2026)
+
+
+def a_traducir(mensajes: list[Mensaje]) -> list[Mensaje]:
+    """Solo lo que hay que leer: los mensajes del cliente posteriores a nuestra
+    última respuesta (como mucho ``MAX_TRADUCIR_POR_HILO``). Si ya está respondida,
+    solo el último del cliente (para saber su idioma). Lo ya traducido no cuenta."""
+    ultimo_nuestro = max((i for i, m in enumerate(mensajes) if m.direccion != ENTRANTE),
+                         default=-1)
+    del_cliente = [m for m in mensajes if m.direccion == ENTRANTE and m.texto.strip()]
+    sin_responder = [m for m in mensajes[ultimo_nuestro + 1:]
+                     if m.direccion == ENTRANTE and m.texto.strip()]
+    elegidos = sin_responder[-MAX_TRADUCIR_POR_HILO:] or del_cliente[-1:]
+    return [m for m in elegidos if not m.idioma]
 
 
 def traducir_hilo(cli: httpx.Client, conv: Conversacion, mensajes: list[Mensaje],
                   traductor: traduccion.Traductor | None = None) -> None:
-    """Traduce al castellano los mensajes del cliente que aún no tienen idioma y
-    deja en ``conv.extra["idioma"]`` el idioma del cliente (el de su último
-    mensaje). Si DeepL no está configurado o falla, el hilo se ve igual."""
+    """Traduce al castellano los mensajes del cliente que hay que leer
+    (``a_traducir``) y deja en ``conv.extra["idioma"]`` el idioma del cliente (el
+    de su último mensaje). Si DeepL no está configurado o falla, el hilo se ve
+    igual."""
     conv.extra.pop("error_traduccion", None)
-    pendientes = [m for m in mensajes if m.direccion == ENTRANTE and m.texto.strip()
-                  and not m.idioma][-MAX_TRADUCIR_POR_HILO:]
+    pendientes = a_traducir(mensajes)
     if pendientes:
         try:
             traductor = traductor or traduccion.Traductor()

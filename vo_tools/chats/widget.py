@@ -186,6 +186,27 @@ def html_hilo(mensajes: list[Mensaje]) -> str:
     return "".join(partes)
 
 
+class CajaRespuesta(QPlainTextEdit):
+    """Intro envía; Mayús+Intro (o Ctrl+Intro) hace salto de línea (pedido por el
+    usuario 07/11/2026, como en WhatsApp)."""
+
+    def __init__(self, al_enviar, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._al_enviar = al_enviar
+
+    def keyPressEvent(self, evento) -> None:  # noqa: N802 — nombre de Qt
+        intro = evento.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+        modificado = evento.modifiers() & (Qt.KeyboardModifier.ShiftModifier
+                                           | Qt.KeyboardModifier.ControlModifier)
+        if intro and not modificado:
+            self._al_enviar()
+            return
+        if intro:
+            self.insertPlainText("\n")
+            return
+        super().keyPressEvent(evento)
+
+
 class ChatsWidget(QWidget):
     def __init__(self, parent: QWidget | None = None, *, cache: CacheChats | None = None,
                  auto: bool = True, ajustes: QSettings | None = None) -> None:
@@ -274,9 +295,9 @@ class ChatsWidget(QWidget):
         self.hilo = QTextBrowser()
         self.hilo.setOpenExternalLinks(True)
         dlay.addWidget(self.hilo, 1)
-        self.respuesta = QPlainTextEdit()
-        self.respuesta.setPlaceholderText("Escribe la respuesta. No se envía nada hasta pulsar "
-                                          "«Enviar» y confirmar.")
+        self.respuesta = CajaRespuesta(lambda: self.enviar())
+        self.respuesta.setPlaceholderText("Escribe la respuesta. Intro envía; "
+                                          "Mayús+Intro, salto de línea.")
         self.respuesta.setFixedHeight(110)
         self.respuesta.textChanged.connect(self._texto_cambiado)
         dlay.addWidget(self.respuesta)
@@ -628,28 +649,13 @@ class ChatsWidget(QWidget):
     def _confirmar_y_enviar(self, clave: str, texto: str, original: str, rutas: list[str],
                             forzar: bool) -> None:
         """``texto`` = lo que recibirá el cliente; ``original`` = lo escrito en
-        castellano si ``texto`` es su traducción."""
+        castellano si ``texto`` es su traducción. Sin diálogo de confirmación
+        (decisión del usuario 07/11/2026): pulsar «Enviar» o Intro ya es la orden."""
         self._enviando = False
         conv = self.cache.conversacion(clave)
         if conv is None or clave != self.actual:
             self._botones()
             return
-        if not forzar:
-            def corto(t: str) -> str:
-                return (t if len(t) <= 400 else t[:400] + "…") or "(sin texto)"
-            con_imagenes = f"\n\n+ {len(rutas)} imagen(es)" if rutas else ""
-            if original:
-                cuerpo = (f"Escrito:\n{corto(original)}\n\nSe enviará en "
-                          f"{traduccion.nombre(str(conv.extra.get('idioma') or ''))}:\n"
-                          f"{corto(texto)}")
-            else:
-                cuerpo = corto(texto)
-            if not components.confirmar(
-                    self, "Enviar mensaje",
-                    f"Se enviará a {conv.cliente} por {nombre_plataforma(conv.plataforma)}:"
-                    f"\n\n{cuerpo}{con_imagenes}"):
-                self._botones()
-                return
         self._enviando = True
         self._botones()
         run_in_thread(service.enviar, clave, texto, confirmado=True,

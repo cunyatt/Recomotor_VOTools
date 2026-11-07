@@ -60,22 +60,32 @@ def test_nombres_y_disponible(tmp_path):
     assert tr.disponible()
 
 
-def test_traducir_hilo_solo_entrantes_y_no_castellano():
+def test_traducir_hilo_solo_lo_pendiente_del_cliente():
+    """Decisión del usuario 07/11/2026: no todo el hilo (coste); solo lo del cliente
+    después de nuestra última respuesta, como mucho 5."""
     conv = Conversacion("ebay", "a|1", "a")
     hilo = [Mensaje("1", ENTRANTE, "Is it available?", T0),
             Mensaje("2", SALIENTE, "Sí", T0 + timedelta(minutes=1)),
-            Mensaje("3", ENTRANTE, "Thanks", T0 + timedelta(minutes=2))]
+            Mensaje("3", ENTRANTE, "Thanks", T0 + timedelta(minutes=2)),
+            Mensaje("4", ENTRANTE, "Price?", T0 + timedelta(minutes=3))]
     vistos = []
     with _deepl(vistos, detectado="EN") as cli:
         service.traducir_hilo(cli, conv, hilo, traductor=tr.Traductor("k"))
-    assert vistos[0][2]["text"] == ["Is it available?", "Thanks"]   # solo del cliente
-    assert hilo[0].traduccion == "[ES] Is it available?" and hilo[0].idioma == "EN"
-    assert hilo[1].traduccion == "" and conv.extra["idioma"] == "EN"
-    # Otra vez: ya tienen idioma, no se vuelve a pagar a DeepL.
-    vistos.clear()
-    with _deepl(vistos) as cli:
-        service.traducir_hilo(cli, conv, hilo, traductor=tr.Traductor("k"))
-    assert vistos == []
+    assert vistos[0][2]["text"] == ["Thanks", "Price?"]          # lo anterior no
+    assert hilo[2].traduccion == "[ES] Thanks" and hilo[2].idioma == "EN"
+    assert hilo[0].traduccion == "" and conv.extra["idioma"] == "EN"
+
+
+def test_a_traducir_respondida_solo_el_ultimo_y_maximo_5():
+    respondida = [Mensaje("1", ENTRANTE, "a", T0), Mensaje("2", ENTRANTE, "b", T0),
+                  Mensaje("3", SALIENTE, "c", T0)]
+    assert [m.id_externo for m in service.a_traducir(respondida)] == ["2"]
+    muchos = [Mensaje(str(i), ENTRANTE, f"m{i}", T0) for i in range(9)]
+    assert [m.id_externo for m in service.a_traducir(muchos)] == ["4", "5", "6", "7", "8"]
+    # Ya traducidos: no se vuelve a pagar a DeepL.
+    for m in muchos:
+        m.idioma = "EN"
+    assert service.a_traducir(muchos) == []
 
 
 def test_cliente_en_castellano_no_se_traduce():
@@ -160,11 +170,8 @@ def test_pantalla_traduce_antes_de_confirmar(qapp, tmp_path, monkeypatch):
     p.enviar()
     nombre, args, _ = llamadas[-1]
     assert nombre == "traducir_salida" and args == ("Sí, disponible", "DE")
-    textos = []
-    monkeypatch.setattr(w.components, "confirmar",
-                        lambda _p, _t, texto: textos.append(texto) or True)
+    # Llega la traducción: se envía sin diálogo, guardando lo escrito en castellano.
     p._confirmar_y_enviar("ebay:a|1", "Ja, verfügbar", "Sí, disponible", [], False)
-    assert "Se enviará en alemán" in textos[0] and "Ja, verfügbar" in textos[0]
     nombre, args, k = llamadas[-1]
     assert nombre == "enviar" and args[1] == "Ja, verfügbar" and k["original"] == "Sí, disponible"
     # Desmarcado: se envía tal cual, sin traducir.

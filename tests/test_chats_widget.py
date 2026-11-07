@@ -198,7 +198,7 @@ def test_pantalla_pinta_pendientes_primero_y_resumen(pantalla):
     assert not pantalla.timer.isActive()
 
 
-def test_borrador_por_conversacion_y_enviar_cancelado(pantalla, monkeypatch):
+def test_borrador_por_conversacion_y_enviar_sin_confirmacion(pantalla, monkeypatch):
     llamadas = []
     monkeypatch.setattr(w, "run_in_thread", lambda *a, **k: llamadas.append(a[0].__name__))
     pantalla.tabla.selectRow(0)
@@ -212,11 +212,17 @@ def test_borrador_por_conversacion_y_enviar_cancelado(pantalla, monkeypatch):
     assert not pantalla.btn_enviar.isEnabled()
     pantalla._hilo_cargado("respondio:2", (None, [Mensaje("m1", ENTRANTE, "Hola", T0)]))
     assert pantalla.btn_enviar.isEnabled() and pantalla.visto_hasta == "m1"
-    monkeypatch.setattr(w.components, "confirmar", lambda *a: False)
-    pantalla.enviar()
-    assert llamadas == ["cargar_hilo", "cargar_hilo", "cargar_hilo"]   # nada enviado
-    monkeypatch.setattr(w.components, "confirmar", lambda *a: True)
-    pantalla.enviar()
+    # Sin diálogo (decisión del usuario 07/11/2026): Intro envía directamente.
+    def nunca(*_a):
+        raise AssertionError("no debe pedir confirmación")
+    monkeypatch.setattr(w.components, "confirmar", nunca)
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    salto = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    pantalla.respuesta.keyPressEvent(salto)              # Mayús+Intro: salto de línea
+    assert chr(10) in pantalla.respuesta.toPlainText() and llamadas[-1] == "cargar_hilo"
+    intro = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier)
+    pantalla.respuesta.keyPressEvent(intro)              # Intro: envía
     assert llamadas[-1] == "enviar" and not pantalla.btn_enviar.isEnabled()
 
 
