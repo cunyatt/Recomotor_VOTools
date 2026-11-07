@@ -264,7 +264,7 @@ def test_servicio_asignar_y_cerrar_actualizan_la_cache(tmp_path):
 # --- eBay (solo Trading API) ----------------------------------------------------
 
 def _cab(mid, comprador, minutos, carpeta="0", item="880076379067", externo="",
-         replied="false", tipo="AskSellerQuestion", remitente=None):
+         replied="false", tipo="AskSellerQuestion", remitente=None, leido="false"):
     """Cabecera de GetMyMessages con la forma real (vista 07/11/2026)."""
     fecha = (T0 + timedelta(minutes=minutos)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     emisor = remitente or (comprador if carpeta == "0" else YO)
@@ -274,7 +274,7 @@ def _cab(mid, comprador, minutos, carpeta="0", item="880076379067", externo="",
             f"<MessageID>{mid}</MessageID><ExternalMessageID>{externo or 'x' + mid}"
             f"</ExternalMessageID><ItemID>{item}</ItemID><ItemTitle>CAPOT OPEL CORSA F"
             f"</ItemTitle><ReceiveDate>{fecha}</ReceiveDate><MessageType>{tipo}</MessageType>"
-            f"<Replied>{replied}</Replied><ResponseDetails><ResponseEnabled>true"
+            f"<Replied>{replied}</Replied><Read>{leido}</Read><ResponseDetails><ResponseEnabled>true"
             f"</ResponseEnabled></ResponseDetails><Folder><FolderID>{carpeta}</FolderID>"
             f"</Folder></Message>")
 
@@ -351,6 +351,16 @@ def test_ebay_agrupa_por_comprador_y_anuncio_y_marca_pendientes():
     cabeceras = [c for n, c in vistos if "ReturnHeaders" in c]
     assert len(cabeceras) == 2 and all("<StartTime>2026-11-07T10:00:00.000Z" in c
                                        for c in cabeceras)
+
+
+def test_ebay_leido_no_cuenta_como_pendiente():
+    """Decisión del usuario 07/11/2026: si el último del comprador ya está leído
+    (suele ser «ok», «gracias»), no sale."""
+    recibidos = [_cab("1", "ana", 0, item="1", leido="true"),       # leído: fuera
+                 _cab("2", "pau", 5, item="2")]                    # sin leer: pendiente
+    with _cli(_ebay_handler([], recibidos, [], {"1": "Gracias!", "2": "¿Precio?"})) as cli:
+        salida = {c.id_externo: c for c in _con().conversaciones(cli, T0)}
+    assert not salida["ana|1"].pendiente and salida["pau|2"].pendiente
 
 
 def test_ebay_primera_consulta_mira_14_dias():
