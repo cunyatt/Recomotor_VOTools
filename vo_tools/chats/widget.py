@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import html
 import webbrowser
-from datetime import datetime
+from datetime import datetime, timezone
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 from src.chats.cache import CacheChats
 from src.chats.modelo import ENTRANTE, Conversacion, Mensaje, ordenar
+from vo_tools import APP_NOMBRE
 from vo_tools.chats import service
 from vo_tools.errores import describir_error
 from vo_tools.ui import components, theme
@@ -41,6 +42,16 @@ from vo_tools.workers import run_in_thread
 TODAS = "Todas"
 PENDIENTES = "Pendientes de responder"
 RESPONDIDAS = "Respondidas"
+# Equipo de respond.io (el del agente asignado). eBay no tiene equipos: siempre se ve.
+EQUIPO_TODOS = "Todos los equipos"
+SIN_ASIGNAR = "Sin asignar"
+# Orden (pedido por el usuario 07/11/2026): por el último mensaje, recibido o enviado.
+ORDEN_PENDIENTES = "Pendientes primero"
+ORDEN_RECIENTES = "Más recientes primero"
+ORDEN_ANTIGUOS = "Más antiguos primero"
+ORDENES = (ORDEN_RECIENTES, ORDEN_ANTIGUOS, ORDEN_PENDIENTES)
+_CLAVE_EQUIPO = "chats/equipo"
+_CLAVE_ORDEN = "chats/orden"
 _NOMBRE_PLATAFORMA = {"respondio": "WhatsApp", "ebay": "eBay"}
 COLUMNAS = ("Plataforma", "Cliente", "Último mensaje", "Fecha", "Estado")
 
@@ -57,8 +68,28 @@ def _hora(fecha: datetime | None) -> str:
     return local.strftime("%H:%M") if local.date() == hoy else local.strftime("%d/%m %H:%M")
 
 
-def filtrar(convs: list[Conversacion], plataforma: str, estado: str,
-            texto: str = "") -> list[Conversacion]:
+def _del_equipo(c: Conversacion, equipo: str) -> bool:
+    if equipo == EQUIPO_TODOS or c.plataforma != "respondio":
+        return True
+    if equipo == SIN_ASIGNAR:
+        return not c.extra.get("asignado")
+    return c.extra.get("equipo") == equipo
+
+
+def equipos(convs: list[Conversacion]) -> list[str]:
+    return sorted({str(c.extra["equipo"]) for c in convs if c.extra.get("equipo")})
+
+
+def ordenar_por(convs: list[Conversacion], orden: str) -> list[Conversacion]:
+    if orden == ORDEN_PENDIENTES:
+        return ordenar(convs)
+    minimo = datetime.min.replace(tzinfo=timezone.utc)
+    return sorted(convs, key=lambda c: c.fecha_ultimo or minimo,
+                  reverse=orden != ORDEN_ANTIGUOS)
+
+
+def filtrar(convs: list[Conversacion], plataforma: str, estado: str, texto: str = "",
+            equipo: str = EQUIPO_TODOS, orden: str = ORDEN_PENDIENTES) -> list[Conversacion]:
     texto = texto.strip().lower()
     salida = []
     for c in convs:
@@ -68,10 +99,12 @@ def filtrar(convs: list[Conversacion], plataforma: str, estado: str,
             continue
         if estado == RESPONDIDAS and c.pendiente:
             continue
+        if not _del_equipo(c, equipo):
+            continue
         if texto and texto not in " ".join((c.cliente, c.referencia, c.ultimo_texto)).lower():
             continue
         salida.append(c)
-    return ordenar(salida)
+    return ordenar_por(salida, orden)
 
 
 def fila(c: Conversacion) -> tuple[list[str], str]:
@@ -107,9 +140,11 @@ def html_hilo(mensajes: list[Mensaje]) -> str:
 
 class ChatsWidget(QWidget):
     def __init__(self, parent: QWidget | None = None, *, cache: CacheChats | None = None,
-                 auto: bool = True) -> None:
+                 auto: bool = True, ajustes: QSettings | None = None) -> None:
         super().__init__(parent)
         self.cache = cache or CacheChats()
+        # Equipo y orden elegidos se recuerdan en este PC.
+        self.ajustes = ajustes or QSettings("RecomotorAHK", APP_NOMBRE)
         self.conversaciones: list[Conversacion] = ordenar(self.cache.conversaciones)
         self.visibles: list[Conversacion] = []
         self.actual: str | None = None          # clave de la conversación abierta
@@ -142,13 +177,22 @@ class ChatsWidget(QWidget):
         self.f_plataforma.addItems([TODAS, *(_NOMBRE_PLATAFORMA.values())])
         self.f_estado = QComboBox()
         self.f_estado.addItems([TODAS, PENDIENTES, RESPONDIDAS])
+        self.f_equipo = QComboBox()
+        self.f_equipo.setToolTip("Equipo de respond.io del agente asignado (eBay se ve siempre)")
+        self._poner_equipos(str(self.ajustes.value(_CLAVE_EQUIPO, EQUIPO_TODOS)))
+        self.f_orden = QComboBox()
+        self.f_orden.addItems(ORDENES)
+        guardado = str(self.ajustes.value(_CLAVE_ORDEN, ORDEN_RECIENTES))
+        self.f_orden.setCurrentText(guardado if guardado in ORDENES else ORDEN_RECIENTES)
         self.f_texto = QLineEdit()
         self.f_texto.setPlaceholderText("Buscar cliente, teléfono, anuncio o texto")
-        for w in (self.f_plataforma, self.f_estado):
-            w.currentIndexChanged.connect(self._pintar_lista)
+        for w in (self.f_plataforma, self.f_estado, self.f_equipo, self.f_orden):
+            w.currentIndexChanged.connect(self._filtros_cambiados)
         self.f_texto.textChanged.connect(self._pintar_lista)
         filtros.addWidget(self.f_plataforma)
         filtros.addWidget(self.f_estado)
+        filtros.addWidget(self.f_equipo)
+        filtros.addWidget(self.f_orden)
         filtros.addWidget(self.f_texto, 1)
         self.resumen = QLabel("", objectName="TextoSuave")
         filtros.addWidget(self.resumen)
@@ -226,9 +270,27 @@ class ChatsWidget(QWidget):
                 self.actual, [])))
 
     # --- Lista ----------------------------------------------------------------
+    def _poner_equipos(self, elegido: str) -> None:
+        """Opciones del filtro de equipo: los que salen en las conversaciones (y el
+        guardado, aunque ahora no tenga ninguna)."""
+        nombres = equipos(self.conversaciones)
+        if elegido not in (EQUIPO_TODOS, SIN_ASIGNAR, *nombres):
+            nombres = sorted([*nombres, elegido])
+        self.f_equipo.blockSignals(True)
+        self.f_equipo.clear()
+        self.f_equipo.addItems([EQUIPO_TODOS, *nombres, SIN_ASIGNAR])
+        self.f_equipo.setCurrentText(elegido)
+        self.f_equipo.blockSignals(False)
+
+    def _filtros_cambiados(self) -> None:
+        self.ajustes.setValue(_CLAVE_EQUIPO, self.f_equipo.currentText())
+        self.ajustes.setValue(_CLAVE_ORDEN, self.f_orden.currentText())
+        self._pintar_lista()
+
     def _pintar_lista(self) -> None:
         self.visibles = filtrar(self.conversaciones, self.f_plataforma.currentText(),
-                                self.f_estado.currentText(), self.f_texto.text())
+                                self.f_estado.currentText(), self.f_texto.text(),
+                                self.f_equipo.currentText(), self.f_orden.currentText())
         filas = [fila(c) for c in self.visibles]
         self.tabla.blockSignals(True)
         self.tabla.set_filas([f for f, _ in filas], [t for _, t in filas],
@@ -257,6 +319,7 @@ class ChatsWidget(QWidget):
     def _actualizado(self, r: service.ResultadoActualizacion) -> None:
         self._fin_actualizar()
         self.conversaciones = r.conversaciones
+        self._poner_equipos(self.f_equipo.currentText())
         self._pintar_lista()
         avisos = [f"{k}: {v}" for k, v in r.errores.items()]
         if r.sin_configurar:
@@ -299,7 +362,8 @@ class ChatsWidget(QWidget):
         self.titulo.setText(f"{conv.cliente} · {nombre_plataforma(conv.plataforma)}")
         extra = [conv.referencia, conv.estado_plataforma]
         if conv.extra.get("asignado"):
-            extra.append(f"Asignado a {conv.extra['asignado']}")
+            equipo = f" ({conv.extra['equipo']})" if conv.extra.get("equipo") else ""
+            extra.append(f"Asignado a {conv.extra['asignado']}{equipo}")
         self.detalle.setText("  ·  ".join(x for x in extra if x))
         guardados = self.cache.mensajes.get(conv.clave, [])
         self.hilo.setHtml(html_hilo(guardados) if guardados else "Cargando mensajes…")

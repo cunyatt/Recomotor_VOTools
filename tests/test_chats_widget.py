@@ -45,13 +45,65 @@ def test_modulo_registrado_y_solo_en_desarrollo():
     assert "chats" in edicion.MODULOS_FUERA_DEL_INSTALADOR
 
 
+def _ajustes(tmp_path, **valores):
+    from PySide6.QtCore import QSettings
+    a = QSettings(str(tmp_path / "ajustes.ini"), QSettings.Format.IniFormat)
+    for k, v in valores.items():
+        a.setValue(f"chats/{k}", v)
+    return a
+
+
 @pytest.fixture
 def pantalla(qapp, tmp_path):
     cache = ch.CacheChats(tmp_path / ch.FICHERO)
     cache.poner_conversaciones(list(CONVS))
-    p = w.ChatsWidget(cache=cache, auto=False)
+    p = w.ChatsWidget(cache=cache, auto=False,
+                      ajustes=_ajustes(tmp_path, orden=w.ORDEN_PENDIENTES))
     yield p
     p.close()
+
+
+def _conv_equipo(id_, minutos, direccion, equipo="", asignado="", plat="respondio"):
+    c = _c(plat, id_, minutos, direccion)
+    c.extra = {k: v for k, v in (("equipo", equipo), ("asignado", asignado)) if v}
+    return c
+
+
+def test_orden_por_ultimo_mensaje_en_los_dos_sentidos():
+    ids = lambda o: [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS, orden=o)]
+    assert ids(w.ORDEN_RECIENTES) == ["3", "2", "1", "4"]
+    assert ids(w.ORDEN_ANTIGUOS) == ["4", "1", "2", "3"]
+    assert ids(w.ORDEN_PENDIENTES) == ["2", "4", "3", "1"]
+
+
+def test_filtro_de_equipo_solo_afecta_a_whatsapp():
+    convs = [_conv_equipo("1", 0, ENTRANTE, "Atención Cliente VO", "Gerard"),
+             _conv_equipo("2", 1, ENTRANTE, "Recambios", "Pau"),
+             _conv_equipo("3", 2, ENTRANTE),                      # sin asignar
+             _conv_equipo("4", 3, ENTRANTE, plat="ebay")]         # eBay: sin equipos
+    ids = lambda e: sorted(c.id_externo for c in w.filtrar(convs, w.TODAS, w.TODAS, equipo=e))
+    assert ids(w.EQUIPO_TODOS) == ["1", "2", "3", "4"]
+    assert ids("Atención Cliente VO") == ["1", "4"]
+    assert ids(w.SIN_ASIGNAR) == ["3", "4"]
+    assert w.equipos(convs) == ["Atención Cliente VO", "Recambios"]
+
+
+def test_equipo_y_orden_se_recuerdan(qapp, tmp_path):
+    convs = [_conv_equipo("1", 0, ENTRANTE, "Recambios", "Pau"),
+             _conv_equipo("2", 1, ENTRANTE, "Logistica", "Ana")]
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    cache.poner_conversaciones(convs)
+    ajustes = _ajustes(tmp_path)
+    p = w.ChatsWidget(cache=cache, auto=False, ajustes=ajustes)
+    assert p.f_orden.currentText() == w.ORDEN_RECIENTES      # por defecto
+    p.f_equipo.setCurrentText("Recambios")
+    p.f_orden.setCurrentText(w.ORDEN_ANTIGUOS)
+    assert p.tabla.rowCount() == 1
+    p.close()
+    otra = w.ChatsWidget(cache=cache, auto=False, ajustes=ajustes)
+    assert otra.f_equipo.currentText() == "Recambios"
+    assert otra.f_orden.currentText() == w.ORDEN_ANTIGUOS and otra.tabla.rowCount() == 1
+    otra.close()
 
 
 def test_pantalla_pinta_pendientes_primero_y_resumen(pantalla):

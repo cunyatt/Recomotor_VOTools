@@ -197,8 +197,10 @@ def _rio_handler(vistos, contactos=(), canales=None, mensajes=(), estados=None):
         if p.endswith("/message/list"):
             return httpx.Response(200, json={"items": list(mensajes), "pagination": {}})
         if p == "/v2/space/user":
-            return httpx.Response(200, json={"items": [{"id": 7, "firstName": "Gerard",
-                                                        "lastName": "Palau"}]})
+            return httpx.Response(200, json={"items": [
+                {"id": 7, "firstName": "Gerard", "lastName": "Palau",
+                 "team": {"id": 1, "name": "Atención Cliente VO"}},
+                {"id": 8, "firstName": "Sin", "lastName": "Equipo", "team": None}]})
         if p.endswith("/message"):
             return httpx.Response(200, json={"messageId": 555})
         return httpx.Response(404)
@@ -214,7 +216,8 @@ def _rio(dormidas=None):
 def test_respondio_abiertas_y_pendiente_por_canales():
     vistos = []
     contactos = [{"id": 1, "firstName": "Ana", "lastName": "Puig", "phone": "+34600000001",
-                  "status": "open", "assignee": {"firstName": "Gerard", "lastName": "Palau"}},
+                  "status": "open",
+                  "assignee": {"id": 7, "firstName": "Gerard", "lastName": "Palau"}},
                  {"id": 2, "phone": "+34600000002", "status": "open"}]
     ts = int(T0.timestamp())
     canales = {"1": [{"id": 10, "lastMessageTime": ts + 60, "lastIncomingMessageTime": ts + 60}],
@@ -224,8 +227,9 @@ def test_respondio_abiertas_y_pendiente_por_canales():
     assert vistos[0][0] == "POST" and vistos[0][3]["filter"] == cr.FILTRO_ABIERTAS
     a, b = salida
     assert a.cliente == "Ana Puig" and a.pendiente
-    assert a.extra == {"asignado": "Gerard Palau",
+    assert a.extra == {"asignado": "Gerard Palau", "equipo": "Atención Cliente VO",
                        "ultimo_entrante": (T0 + timedelta(seconds=60)).isoformat()}
+    assert "equipo" not in b.extra
     assert a.url_portal == "https://app.respond.io/space/224963/inbox/1"
     assert b.cliente == "+34600000002" and b.ultima_direccion == SALIENTE
     assert b.fecha_ultimo == T0 + timedelta(seconds=120)
@@ -280,6 +284,22 @@ def test_respondio_fechas_de_entrantes_como_la_api_real():
     assert hilo[2].fecha == hilo[3].fecha == T0 + timedelta(minutes=30)  # lastIncoming
     assert hilo[2].texto.startswith("[mensaje que respond.io")
     assert hilo[0].autor == "" and hilo[0].direccion == ENTRANTE
+
+
+def test_respondio_lista_usa_el_ultimo_mensaje():
+    vistos = []
+    contactos = [{"id": 1, "firstName": "Marc", "status": "open"}]
+    ts = int(T0.timestamp())
+    # Por las horas del canal parecería del cliente, pero el último mensaje es nuestro.
+    canales = {"1": [{"id": 10, "lastMessageTime": ts, "lastIncomingMessageTime": ts}]}
+    ultimo = [{"messageId": 9, "traffic": "outgoing", "sender": {"source": "workflow"},
+               "message": {"type": "quick_reply", "title": "Elige el motivo",
+                           "buttonText": "OPCIONES", "replies": ["Recambios", "Otros"]}}]
+    with _cli(_rio_handler(vistos, contactos, canales, mensajes=ultimo)) as cli:
+        (conv,) = _rio().conversaciones(cli, None)
+    assert conv.ultima_direccion == SALIENTE and not conv.pendiente
+    assert conv.ultimo_texto == "Elige el motivo\n[Recambios · Otros]"
+    assert ("GET", "/v2/contact/id:1/message/list", {"limit": "1"}, None) in vistos
 
 
 def test_respondio_filtro_por_estado_abierto():
