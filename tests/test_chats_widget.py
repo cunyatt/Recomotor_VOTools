@@ -274,28 +274,66 @@ def test_html_comentario_con_menciones():
 
 
 def test_modo_comentario_y_menciones(pantalla, monkeypatch):
+    """Como respond.io (07/11/2026): «Añadir comentario» bajo la caja y «@» con la
+    lista de agentes; al elegir, @Nombre → {{@user.ID}} al enviar."""
     llamadas = []
     monkeypatch.setattr(w, "run_in_thread",
                         lambda f, *a, **k: llamadas.append((f.__name__, a, k)))
     pantalla.tabla.selectRow(0)                                   # WhatsApp
     pantalla._hilo_cargado("respondio:2", (None, [Mensaje("m1", ENTRANTE, "Hola", T0)]))
     assert not pantalla.chk_comentario.isHidden()
-    pantalla._agentes_cargados([("7", "Gerard Palau", "Recambios")])
+    assert pantalla.chk_comentario.text() == "📝 Añadir comentario"
+    pantalla._agentes_cargados([("7", "Gerard Palau", "Recambios"), ("8", "Ana Puig", "")])
     pantalla.chk_comentario.setChecked(True)
-    assert pantalla.btn_enviar.text() == "Comentar" and not pantalla.btn_mencionar.isHidden()
+    assert pantalla.btn_enviar.text() == "Comentar"
+    assert pantalla.chk_comentario.text() == "✕ Salir del comentario"
+    assert pantalla.respuesta.menciones_activas and "@" in pantalla.respuesta.placeholderText()
     assert pantalla.chk_traducir.isHidden() and pantalla.btn_adjuntar.isHidden()
-    monkeypatch.setattr(w.QInputDialog, "getItem",
-                        lambda *a, **k: ("Recambios · Gerard Palau", True))
-    pantalla.respuesta.setPlainText("Mira esto ")
-    cursor = pantalla.respuesta.textCursor()
+    caja = pantalla.respuesta
+    caja.setPlainText("Mira esto @Ger")
+    cursor = caja.textCursor()
     cursor.movePosition(cursor.MoveOperation.End)
-    pantalla.respuesta.setTextCursor(cursor)
-    pantalla.mencionar()
-    assert pantalla.respuesta.toPlainText() == "Mira esto @Gerard Palau "
+    caja.setTextCursor(cursor)
+    assert caja._prefijo_mencion() == "Ger"
+    caja._insertar_mencion("Gerard Palau")                       # elegido en el desplegable
+    assert caja.toPlainText() == "Mira esto @Gerard Palau "
+    assert pantalla.menciones["respondio:2"] == {"@Gerard Palau": "7"}
     pantalla.enviar()
     nombre, args, _k = llamadas[-1]
     assert nombre == "comentar" and args == ("respondio:2", "Mira esto {{@user.7}}")
-    # eBay no tiene comentarios.
+    # Salir del modo comentario: vuelve a «Enviar».
     pantalla._enviando = False
+    pantalla.chk_comentario.setChecked(False)
+    assert pantalla.btn_enviar.text() == "Enviar" and not caja.menciones_activas
+    # eBay no tiene comentarios.
     pantalla.tabla.selectRow(1)
     assert pantalla.chk_comentario.isHidden() and pantalla.btn_enviar.text() == "Enviar"
+
+
+def test_telefono_se_copia_y_el_nombre_abre_vo(pantalla, monkeypatch):
+    abiertas = []
+    monkeypatch.setattr(w, "run_in_thread", lambda *a, **k: None)
+    monkeypatch.setattr(w.webbrowser, "open", abiertas.append)
+    conv = pantalla.cache.conversacion("respondio:2")
+    conv.referencia = "+34680873140"
+    pantalla.tabla.selectRow(0)
+    assert "href='vo:'" in pantalla.titulo.text() and "href='tel:'" in pantalla.detalle.text()
+    pantalla._enlace_cabecera("tel:")
+    from PySide6.QtWidgets import QApplication
+    assert QApplication.clipboard().text() == "+34680873140"
+    pantalla._enlace_cabecera("vo:")
+    # VO no lee la búsqueda de la dirección: se abre la lista y el número va al
+    # portapapeles en su formato (sin +34).
+    assert abiertas == ["https://ventaonline.recomotor.com/presupuestos/1"]
+    assert QApplication.clipboard().text() == "680873140"
+    # eBay: sin teléfono, sin enlaces.
+    pantalla.tabla.selectRow(1)
+    assert "href=" not in pantalla.titulo.text()
+
+
+def test_telefono_en_formato_de_vo():
+    assert w.telefono_vo("+34 680 87 31 40") == "680873140"
+    assert w.telefono_vo("+351913329932") == "+351913329932"
+    assert w.telefono_vo("351913329932") == "+351913329932"
+    c = Conversacion("respondio", "1", "Ana", referencia="ana@x.com")
+    assert w.telefono_de(c) == "" and w.telefono_de(None) == ""

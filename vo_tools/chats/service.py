@@ -151,6 +151,7 @@ def cargar_hilo(clave: str, cache: CacheChats | None = None,
 # --- Traducciones (DeepL) --------------------------------------------------------
 
 MAX_TRADUCIR_POR_HILO = 5        # coste de DeepL (decisión del usuario 07/11/2026)
+MIN_CARACTERES_IDIOMA = 15       # más corto no decide el idioma de la conversación
 
 
 def a_traducir(mensajes: list[Mensaje]) -> list[Mensaje]:
@@ -185,18 +186,27 @@ def traducir_hilo(cli: httpx.Client, conv: Conversacion, mensajes: list[Mensaje]
             conv.extra["error_traduccion"] = str(e)
             hechos = []
         for m, (texto, idioma) in zip(pendientes, hechos):
-            m.idioma = idioma or "?"
+            # Idiomas raros = detección mala (visto de verdad 07/11/2026: «Eiii» → OM,
+            # oromo): ni traducción ni idioma.
+            if idioma not in traduccion.NOMBRES:
+                m.idioma, m.traduccion = "?", ""
+                continue
+            m.idioma = idioma
             m.traduccion = "" if idioma == traduccion.CASTELLANO else texto
-    del_cliente = [m.idioma for m in mensajes if m.direccion == ENTRANTE
-                   and m.idioma not in ("", "?")]
-    if del_cliente:
-        conv.extra["idioma"] = del_cliente[-1]
+    # Idioma del cliente: el de su último mensaje con texto suficiente (los cortos,
+    # «ok», «Eiii»…, engañan a DeepL); si no hay, el de cualquiera.
+    del_cliente = [m for m in mensajes if m.direccion == ENTRANTE
+                   and m.idioma in traduccion.NOMBRES]   # también los ya guardados
+    largos = [m for m in del_cliente if len(m.texto.strip()) >= MIN_CARACTERES_IDIOMA]
+    if largos or del_cliente:
+        conv.extra["idioma"] = (largos or del_cliente)[-1].idioma
 
 
 def hay_que_traducir(conv: Conversacion | None) -> bool:
     """Cliente con idioma conocido distinto del castellano y DeepL configurado."""
     idioma = (conv.extra.get("idioma") if conv else "") or ""
-    return bool(idioma and idioma != traduccion.CASTELLANO and traduccion.disponible())
+    return bool(idioma in traduccion.NOMBRES and idioma != traduccion.CASTELLANO
+                and traduccion.disponible())
 
 
 def traducir_salida(texto: str, idioma: str,

@@ -17,8 +17,10 @@ import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, Qt, QTimer, QUrl
+from PySide6.QtCore import QSettings, QStringListModel, Qt, QTimer, QUrl, Signal
 from PySide6.QtWidgets import (
+    QApplication,
+    QCompleter,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -151,6 +153,30 @@ _ETIQUETA = {VIDEO: "▶ Reproducir vídeo", AUDIO: "🔊 Escuchar audio",
 ANCHO_MINIATURA = 220
 
 
+# Presupuestos de VO (pedido 07/11/2026). Visto de verdad: la lista es
+# /presupuestos/1 y su buscador NO lee la dirección (``?search=`` no hace nada), así
+# que se abre la lista y el teléfono va al portapapeles para pegarlo en el buscador.
+URL_VO_PRESUPUESTOS = "https://ventaonline.recomotor.com/presupuestos/1"
+
+
+def telefono_de(conv: Conversacion | None) -> str:
+    """Teléfono del cliente (WhatsApp guarda el teléfono en ``referencia``)."""
+    if not conv or conv.plataforma != "respondio":
+        return ""
+    ref = (conv.referencia or "").strip()
+    return ref if ref.lstrip("+").replace(" ", "").isdigit() else ""
+
+
+def telefono_vo(telefono: str) -> str:
+    """Como los guarda VO (visto en su lista): los españoles sin prefijo
+    («648584135»), los demás con él («+351913329932»)."""
+    numero = telefono.replace(" ", "")
+    sin_mas = numero.lstrip("+")
+    if sin_mas.startswith("34") and len(sin_mas) == 11:
+        return sin_mas[2:]
+    return numero if numero.startswith("+") else f"+{sin_mas}"
+
+
 def html_adjunto(a: Adjunto) -> str:
     """Imagen descargada = miniatura (clic: tamaño completo); vídeo, audio y el resto =
     enlace que abre el navegador / reproductor del PC."""
@@ -182,7 +208,7 @@ def html_hilo(mensajes: list[Mensaje], nombres: dict[str, str] | None = None) ->
             fondo = theme.color("aviso_fondo").name()
             texto = html.escape(con_nombres(m.texto, nombres)).replace(chr(10), "<br>")
             partes.append(
-                f"<table width='100%' cellspacing='0' cellpadding='0'><tr><td align='center'>"
+                f"<table width='100%' cellspacing='0' cellpadding='0'><tr><td align='right'>"
                 f"<table cellpadding='8' style='background:{fondo}; margin:4px 0'><tr><td>"
                 f"<span style='color:{suave}; font-size:11px'>📝 Comentario interno · "
                 f"{html.escape(m.autor or 'Equipo')} · {_hora(m.fecha)}</span><br>{texto}"
@@ -193,7 +219,7 @@ def html_hilo(mensajes: list[Mensaje], nombres: dict[str, str] | None = None) ->
         alinear = "right" if nuestro else "left"
         quien = html.escape(m.autor or ("Nosotros" if nuestro else "Cliente"))
         cuerpo = [html.escape(m.texto).replace(chr(10), "<br>")] if m.texto else []
-        if m.traduccion:
+        if m.traduccion and m.idioma in traduccion.NOMBRES:
             etiqueta = (f"🌐 {traduccion.nombre(m.idioma)} → castellano" if not nuestro
                         else "🌐 Escrito en castellano")
             cuerpo.append(f"<span style='color:{suave}'>{etiqueta}:</span> "
@@ -209,13 +235,56 @@ def html_hilo(mensajes: list[Mensaje], nombres: dict[str, str] | None = None) ->
 
 class CajaRespuesta(QPlainTextEdit):
     """Intro envía; Mayús+Intro (o Ctrl+Intro) hace salto de línea (pedido por el
-    usuario 07/11/2026, como en WhatsApp)."""
+    usuario 07/11/2026, como en WhatsApp). En modo comentario, «@» abre la lista de
+    agentes con búsqueda (como respond.io) y al elegir inserta «@Nombre»."""
+
+    mencion_elegida = Signal(str)
 
     def __init__(self, al_enviar, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._al_enviar = al_enviar
+        self.menciones_activas = False
+        self._inicio_mencion = -1
+        self._modelo = QStringListModel([], self)
+        self.completer = QCompleter(self._modelo, self)
+        self.completer.setWidget(self)
+        self.completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.completer.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self.completer.activated.connect(self._insertar_mencion)
+
+    def poner_nombres(self, nombres: list[str]) -> None:
+        self._modelo.setStringList(nombres)
+
+    def _insertar_mencion(self, nombre: str) -> None:
+        if self._inicio_mencion < 0:
+            return
+        cursor = self.textCursor()
+        fin_texto = cursor.position()
+        cursor.setPosition(self._inicio_mencion)
+        cursor.setPosition(fin_texto, cursor.MoveMode.KeepAnchor)
+        cursor.insertText(f"@{nombre} ")
+        self.setTextCursor(cursor)
+        self._inicio_mencion = -1
+        self.mencion_elegida.emit(nombre)
+
+    def _prefijo_mencion(self) -> str | None:
+        """Lo escrito desde el último «@» de la línea (None si no se está mencionando)."""
+        cursor = self.textCursor()
+        linea = cursor.block().text()[:cursor.positionInBlock()]
+        at = linea.rfind("@")
+        if at < 0 or len(linea) - at > 40:
+            return None
+        self._inicio_mencion = cursor.block().position() + at
+        return linea[at + 1:]
 
     def keyPressEvent(self, evento) -> None:  # noqa: N802 — nombre de Qt
+        popup = self.completer.popup()
+        if popup.isVisible() and evento.key() in (
+                Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Escape, Qt.Key.Key_Tab,
+                Qt.Key.Key_Backtab):
+            evento.ignore()      # lo gestiona el desplegable
+            return
         intro = evento.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
         modificado = evento.modifiers() & (Qt.KeyboardModifier.ShiftModifier
                                            | Qt.KeyboardModifier.ControlModifier)
@@ -223,9 +292,20 @@ class CajaRespuesta(QPlainTextEdit):
             self._al_enviar()
             return
         if intro:
-            self.insertPlainText("\n")
+            self.insertPlainText(chr(10))
             return
         super().keyPressEvent(evento)
+        self._actualizar_menciones()
+
+    def _actualizar_menciones(self) -> None:
+        prefijo = self._prefijo_mencion() if self.menciones_activas else None
+        if prefijo is None or not self._modelo.stringList():
+            self.completer.popup().hide()
+            return
+        self.completer.setCompletionPrefix(prefijo)
+        rect = self.cursorRect()
+        rect.setWidth(260)
+        self.completer.complete(rect)
 
 
 class ChatsWidget(QWidget):
@@ -311,8 +391,12 @@ class ChatsWidget(QWidget):
         dlay = QVBoxLayout(derecha)
         dlay.setContentsMargins(12, 0, 0, 0)
         self.titulo = QLabel("Elige una conversación", objectName="CardTitulo")
+        self.titulo.setTextFormat(Qt.TextFormat.RichText)
+        self.titulo.linkActivated.connect(self._enlace_cabecera)
         self.titulo.setWordWrap(True)
         self.detalle = QLabel("", objectName="TextoSuave")
+        self.detalle.setTextFormat(Qt.TextFormat.RichText)
+        self.detalle.linkActivated.connect(self._enlace_cabecera)
         self.detalle.setWordWrap(True)
         dlay.addWidget(self.titulo)
         dlay.addWidget(self.detalle)
@@ -325,6 +409,15 @@ class ChatsWidget(QWidget):
         self.respuesta.setFixedHeight(110)
         self.respuesta.textChanged.connect(self._texto_cambiado)
         dlay.addWidget(self.respuesta)
+        # respond.io: «Añadir comentario» bajo la caja (como en su web, 07/11/2026).
+        fila_com = QHBoxLayout()
+        self.chk_comentario = Button("📝 Añadir comentario", "secundario")
+        self.chk_comentario.setCheckable(True)
+        self.chk_comentario.toggled.connect(lambda _v: self._botones())
+        fila_com.addWidget(self.chk_comentario)
+        fila_com.addStretch(1)
+        dlay.addLayout(fila_com)
+        self.respuesta.mencion_elegida.connect(self._mencion_elegida)
         fila_adj = QHBoxLayout()
         self.lbl_adjuntos = QLabel("", objectName="TextoSuave")
         self.lbl_adjuntos.setWordWrap(True)
@@ -351,11 +444,6 @@ class ChatsWidget(QWidget):
         self.chk_traducir.setChecked(True)
         botones.addWidget(self.chk_traducir)
         # respond.io: comentario interno con menciones (pedido 07/11/2026).
-        self.chk_comentario = QCheckBox("Comentario interno")
-        self.chk_comentario.toggled.connect(lambda _v: self._botones())
-        botones.addWidget(self.chk_comentario)
-        self.btn_mencionar = Button("Mencionar…", "secundario", lambda: self.mencionar())
-        botones.addWidget(self.btn_mencionar)
         self.btn_enviar = Button("Enviar", "primario", lambda: self.enviar())
         botones.addWidget(self.btn_enviar)
         dlay.addLayout(botones)
@@ -489,18 +577,45 @@ class ChatsWidget(QWidget):
             self.hilo.clear()
             self._botones()
             return
-        self.titulo.setText(f"{conv.cliente} · {nombre_plataforma(conv.plataforma)}")
-        extra = [conv.referencia, conv.estado_plataforma]
-        if conv.extra.get("asignado"):
-            equipo = f" ({conv.extra['equipo']})" if conv.extra.get("equipo") else ""
-            extra.append(f"Asignado a {conv.extra['asignado']}{equipo}")
-        self.detalle.setText("  ·  ".join(x for x in extra if x))
+        self._pintar_cabecera(conv)
         guardados = self.cache.mensajes.get(conv.clave, [])
         self.hilo.setHtml(html_hilo(guardados, self.nombres_agentes) if guardados else "Cargando mensajes…")
         self._botones()
         run_in_thread(service.cargar_hilo, conv.clave, self.cache,
                       on_ok=lambda r, k=conv.clave: self._hilo_cargado(k, r),
                       on_error=lambda e, k=conv.clave: self._fallo_hilo(k, e))
+
+    def _pintar_cabecera(self, conv: Conversacion) -> None:
+        """Nombre (clic: VO, presupuestos de ese teléfono) y teléfono (clic: copiar).
+        Solo WhatsApp tiene teléfono."""
+        telefono = telefono_de(conv)
+        nombre = html.escape(conv.cliente)
+        if telefono:
+            nombre = f"<a href='vo:'>{nombre}</a>"
+        self.titulo.setText(f"{nombre} · {nombre_plataforma(conv.plataforma)}")
+        partes = []
+        if conv.referencia:
+            ref = html.escape(conv.referencia)
+            partes.append(f"<a href='tel:'>{ref}</a>" if telefono else ref)
+        if conv.estado_plataforma:
+            partes.append(html.escape(conv.estado_plataforma))
+        if conv.extra.get("asignado"):
+            equipo = f" ({conv.extra['equipo']})" if conv.extra.get("equipo") else ""
+            partes.append(html.escape(f"Asignado a {conv.extra['asignado']}{equipo}"))
+        self.detalle.setText("  ·  ".join(partes))
+
+    def _enlace_cabecera(self, enlace: str) -> None:
+        telefono = telefono_de(self._conv_actual())
+        if not telefono:
+            return
+        if enlace.startswith("tel:"):
+            QApplication.clipboard().setText(telefono)
+            self.info.mostrar(f"Teléfono {telefono} copiado.", "ok")
+        elif enlace.startswith("vo:"):
+            QApplication.clipboard().setText(telefono_vo(telefono))
+            webbrowser.open(URL_VO_PRESUPUESTOS)
+            self.info.mostrar(f"Abriendo Presupuestos en VO: pega {telefono_vo(telefono)} "
+                              "(Ctrl+V) en su buscador.", "ok")
 
     def _hilo_cargado(self, clave: str, resultado) -> None:
         if clave != self.actual:
@@ -587,11 +702,8 @@ class ChatsWidget(QWidget):
         self._poner_equipos(self.f_equipo.currentText())
         self._pintar_lista()
         conv = self._conv_actual()
-        if conv is not None and conv.extra.get("asignado"):
-            equipo = f" ({conv.extra['equipo']})" if conv.extra.get("equipo") else ""
-            self.detalle.setText("  ·  ".join(x for x in (
-                conv.referencia, conv.estado_plataforma,
-                f"Asignado a {conv.extra['asignado']}{equipo}") if x))
+        if conv is not None:
+            self._pintar_cabecera(conv)
         self._botones()
         self.info.mostrar(texto, "ok")
 
@@ -624,11 +736,19 @@ class ChatsWidget(QWidget):
         self.btn_enviar.setEnabled(listo)
         comentando = self._comentando()
         self.chk_comentario.setVisible(gestionable)
-        self.btn_mencionar.setVisible(comentando)
+        self.chk_comentario.setText("✕ Salir del comentario" if comentando
+                                    else "📝 Añadir comentario")
         self.btn_enviar.setText("Comentar" if comentando else "Enviar")
+        self.respuesta.menciones_activas = comentando
         self.respuesta.setPlaceholderText(
-            "Comentario interno: solo lo ve el equipo. «Mencionar…» avisa a alguien."
+            "Usa @ para mencionar a alguien. Los comentarios solo los ve tu equipo."
             if comentando else "Escribe la respuesta. Intro envía; Mayús+Intro, salto de línea.")
+        if comentando:
+            self.respuesta.setStyleSheet(
+                f"QPlainTextEdit {{ border: 1px solid {theme.color('aviso').name()}; "
+                f"background: {theme.color('aviso_fondo').name()}; }}")
+        else:
+            self.respuesta.setStyleSheet("")
         traducir = service.hay_que_traducir(conv) and not comentando
         self.chk_traducir.setVisible(traducir)
         if traducir:
@@ -687,26 +807,17 @@ class ChatsWidget(QWidget):
             texto = texto.replace(etiqueta, f"{{{{@user.{uid}}}}}")
         return texto
 
-    def mencionar(self) -> None:
-        if self._agentes is None:
-            run_in_thread(service.agentes, "respondio",
-                          on_ok=lambda ags: (self._agentes_cargados(ags), self.mencionar()),
-                          on_error=self._fallo_gestion)
+    def _mencion_elegida(self, nombre: str) -> None:
+        if self.actual is None:
             return
-        opciones = [f"{eq} · {nombre}" if eq else nombre for _, nombre, eq in self._agentes]
-        elegido, ok = QInputDialog.getItem(self, "Mencionar", "¿A quién avisas?",
-                                           opciones, 0, False)
-        if not ok or self.actual is None:
-            return
-        uid, nombre, _eq = self._agentes[opciones.index(elegido)]
-        etiqueta = f"@{nombre}"
-        self.menciones.setdefault(self.actual, {})[etiqueta] = uid
-        self.respuesta.insertPlainText(etiqueta + " ")
-        self.respuesta.setFocus()
+        uid = next((i for i, n, _e in (self._agentes or []) if n == nombre), None)
+        if uid:
+            self.menciones.setdefault(self.actual, {})[f"@{nombre}"] = uid
 
     def _agentes_cargados(self, agentes: list[tuple[str, str, str]]) -> None:
         self._agentes = agentes
         self.nombres_agentes = {uid: nombre for uid, nombre, _ in agentes}
+        self.respuesta.poner_nombres([nombre for _uid, nombre, _eq in agentes])
         if self.actual is not None:
             self.hilo.setHtml(html_hilo(self.mensajes or self.cache.mensajes.get(
                 self.actual, []), self.nombres_agentes))

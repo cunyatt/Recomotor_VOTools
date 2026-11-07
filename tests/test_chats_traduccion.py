@@ -182,3 +182,26 @@ def test_pantalla_traduce_antes_de_confirmar(qapp, tmp_path, monkeypatch):
     p.enviar()
     assert llamadas[-1][0] == "enviar" and llamadas[-1][2]["original"] == ""
     p.close()
+
+
+def test_deteccion_rara_o_texto_corto_no_decide_el_idioma():
+    """Visto de verdad 07/11/2026: «Eiii» → OM (oromo) y salía «Enviar en OM»."""
+    conv = Conversacion("respondio", "1", "Marc")
+    hilo = [Mensaje("1", ENTRANTE, "Eiii", T0)]
+    with _deepl([], detectado="OM") as cli:
+        service.traducir_hilo(cli, conv, hilo, traductor=tr.Traductor("k"))
+    assert hilo[0].idioma == "?" and hilo[0].traduccion == "" and "idioma" not in conv.extra
+    # Cacheado de antes con OM: tampoco cuenta.
+    conv2 = Conversacion("respondio", "2", "Marc")
+    viejo = [Mensaje("1", ENTRANTE, "Eiii", T0, traduccion="Hola", idioma="OM")]
+    with _deepl([]) as cli:
+        service.traducir_hilo(cli, conv2, viejo, traductor=tr.Traductor("k"))
+    assert "idioma" not in conv2.extra
+    assert not service.hay_que_traducir(Conversacion("respondio", "3", "x", extra={"idioma": "OM"}))
+    # Un «ok» en inglés no tapa el idioma de un mensaje largo anterior.
+    conv3 = Conversacion("ebay", "a|1", "a")
+    largos = [Mensaje("1", ENTRANTE, "Bonjour, la pièce est disponible ?", T0, idioma="FR"),
+              Mensaje("2", ENTRANTE, "ok", T0, idioma="EN")]
+    with _deepl([]) as cli:
+        service.traducir_hilo(cli, conv3, largos, traductor=tr.Traductor("k"))
+    assert conv3.extra["idioma"] == "FR"
