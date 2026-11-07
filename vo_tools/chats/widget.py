@@ -45,6 +45,7 @@ RESPONDIDAS = "Respondidas"
 # Equipo de respond.io (el del agente asignado). eBay no tiene equipos: siempre se ve.
 EQUIPO_TODOS = "Todos los equipos"
 SIN_ASIGNAR = "Sin asignar"
+EQUIPO_POR_DEFECTO = "Recambios"   # decisión del usuario 07/11/2026
 # Orden (pedido por el usuario 07/11/2026): por el último mensaje, recibido o enviado.
 ORDEN_PENDIENTES = "Pendientes primero"
 ORDEN_RECIENTES = "Más recientes primero"
@@ -179,7 +180,7 @@ class ChatsWidget(QWidget):
         self.f_estado.addItems([TODAS, PENDIENTES, RESPONDIDAS])
         self.f_equipo = QComboBox()
         self.f_equipo.setToolTip("Equipo de respond.io del agente asignado (eBay se ve siempre)")
-        self._poner_equipos(str(self.ajustes.value(_CLAVE_EQUIPO, EQUIPO_TODOS)))
+        self._poner_equipos(str(self.ajustes.value(_CLAVE_EQUIPO, EQUIPO_POR_DEFECTO)))
         self.f_orden = QComboBox()
         self.f_orden.addItems(ORDENES)
         guardado = str(self.ajustes.value(_CLAVE_ORDEN, ORDEN_RECIENTES))

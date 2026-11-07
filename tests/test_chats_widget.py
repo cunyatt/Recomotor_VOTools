@@ -58,7 +58,8 @@ def pantalla(qapp, tmp_path):
     cache = ch.CacheChats(tmp_path / ch.FICHERO)
     cache.poner_conversaciones(list(CONVS))
     p = w.ChatsWidget(cache=cache, auto=False,
-                      ajustes=_ajustes(tmp_path, orden=w.ORDEN_PENDIENTES))
+                      ajustes=_ajustes(tmp_path, orden=w.ORDEN_PENDIENTES,
+                                       equipo=w.EQUIPO_TODOS))
     yield p
     p.close()
 
@@ -96,6 +97,7 @@ def test_equipo_y_orden_se_recuerdan(qapp, tmp_path):
     ajustes = _ajustes(tmp_path)
     p = w.ChatsWidget(cache=cache, auto=False, ajustes=ajustes)
     assert p.f_orden.currentText() == w.ORDEN_RECIENTES      # por defecto
+    assert p.f_equipo.currentText() == "Recambios"           # por defecto
     p.f_equipo.setCurrentText("Recambios")
     p.f_orden.setCurrentText(w.ORDEN_ANTIGUOS)
     assert p.tabla.rowCount() == 1

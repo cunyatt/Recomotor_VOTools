@@ -25,11 +25,48 @@ def _cli(handler):
 
 # --- eBay -----------------------------------------------------------------------
 
-def _ebay_handler(vistos, convs=None, mensajes=None, enviado=None):
+def _intercambio(mid="6566262590019", item="880076379067", remitente="cuny-53",
+                 cuerpo="Hola, ¿tenéis disponible la pieza?", estado="Unanswered",
+                 respuestas=(), creada="2026-11-07T16:32:44.000Z",
+                 modificada="2026-11-07T16:32:45.000Z"):
+    """Forma real de GetMemberMessages (capturada 07/11/2026)."""
+    resp = "".join(f"<Response>{r}</Response>" for r in respuestas)
+    return (f"<MemberMessageExchange><Item><ItemID>{item}</ItemID><ListingDetails>"
+            f"<ViewItemURL>https://www.ebay.es/itm/x/{item}</ViewItemURL></ListingDetails>"
+            f"<Title>9855144580 CAPOT OPEL CORSA F</Title></Item><Question>"
+            f"<MessageType>AskSellerQuestion</MessageType><SenderID>{remitente}</SenderID>"
+            f"<RecipientID>{YO}</RecipientID><Body>{cuerpo}</Body><MessageID>{mid}</MessageID>"
+            f"</Question>{resp}<MessageStatus>{estado}</MessageStatus>"
+            f"<CreationDate>{creada}</CreationDate><LastModifiedDate>{modificada}"
+            f"</LastModifiedDate></MemberMessageExchange>")
+
+
+def _trading(intercambios=(), ack="Success"):
+    return ('<?xml version="1.0" encoding="UTF-8"?><GetMemberMessagesResponse '
+            'xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>' + ack + "</Ack><MemberMessage>"
+            + "".join(intercambios) + "</MemberMessage><HasMoreItems>false</HasMoreItems>"
+            "</GetMemberMessagesResponse>")
+
+
+def _ebay_handler(vistos, convs=None, mensajes=None, enviado=None, intercambios=(),
+                  por_anuncio=None):
     def handler(req):
         if req.url.path.endswith("/oauth2/token"):
             return httpx.Response(200, json={"access_token": "acc", "expires_in": 7200})
+        if req.url.path == "/ws/api.dll":
+            assert req.headers["X-EBAY-API-IAF-TOKEN"] == "acc"
+            llamada = req.headers["X-EBAY-API-CALL-NAME"]
+            vistos.append(("XML", llamada, req.content.decode()))
+            if llamada == "AddMemberMessageRTQ":
+                return httpx.Response(200, text='<AddMemberMessageRTQResponse xmlns="urn:ebay:'
+                                                'apis:eBLBaseComponents"><Ack>Success</Ack>'
+                                                '</AddMemberMessageRTQResponse>')
+            return httpx.Response(200, text=_trading(intercambios))
         assert req.headers["Authorization"] == "Bearer acc"
+        if "reference_id" in req.url.params:
+            vistos.append(("GET-ref", req.url.path, dict(req.url.params), None))
+            return httpx.Response(200, json={"total": len(por_anuncio or []),
+                                             "conversations": por_anuncio or []})
         vistos.append((req.method, req.url.path, dict(req.url.params),
                        json.loads(req.content) if req.content else None))
         if req.url.path.endswith("/commerce/message/v1/conversation"):
@@ -163,6 +200,71 @@ def test_ebay_sin_permiso_y_secretos_ocultos(sin_cred_ebay):
     con2 = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
     with _cli(h403) as cli, pytest.raises(ChatConectorError, match="commerce.message"):
         con2.conversaciones(cli, None)
+
+
+def test_ebay_pregunta_nueva_solo_en_trading_sale_en_la_bandeja(sin_cred_ebay):
+    """Caso real 07/11/2026: la Message API no tenía la pregunta; Trading sí."""
+    vistos = []
+    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
+    with _cli(_ebay_handler(vistos, convs=[], intercambios=[_intercambio()])) as cli:
+        salida = con.conversaciones(cli, T0)
+    (p,) = salida
+    assert p.id_externo == "pregunta-6566262590019" and p.pendiente
+    assert p.cliente == "cuny-53" and p.referencia.startswith("Anuncio 880076379067 · ")
+    assert p.extra["tipo"] == "pregunta" and p.url_portal.endswith("/880076379067")
+    xml = next(v[2] for v in vistos if v[0] == "XML")
+    assert "<StartCreationTime>2026-11-07T10:00:00.000Z</StartCreationTime>" in xml
+
+
+def test_ebay_pregunta_que_ya_esta_en_message_api_no_se_duplica(sin_cred_ebay):
+    conv_api = _conv_ebay("c9", "cuny-53", YO, minutos=400, ref="880076379067")  # 16:40
+    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
+    with _cli(_ebay_handler([], convs=[conv_api], intercambios=[_intercambio()])) as cli:
+        salida = con.conversaciones(cli, T0)
+    assert [c.id_externo for c in salida] == ["c9"]
+    # Una conversación ANTIGUA del mismo anuncio no tapa la pregunta nueva.
+    vieja = _conv_ebay("c1", "cuny-53", YO, minutos=-600, ref="880076379067")
+    vistos = []
+    with _cli(_ebay_handler(vistos, convs=[], intercambios=[_intercambio()],
+                            por_anuncio=[vieja])) as cli:
+        salida = con.conversaciones(cli, T0)
+    assert [c.id_externo for c in salida] == ["pregunta-6566262590019"]
+    assert any(v[0] == "GET-ref" for v in vistos)
+
+
+def test_ebay_hilo_y_respuesta_de_una_pregunta(sin_cred_ebay):
+    vistos = []
+    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
+    conv = Conversacion("ebay", "pregunta-6566262590019", "cuny-53", extra={
+        "tipo": "pregunta", "anuncio": "880076379067", "message_id": "6566262590019",
+        "creada": "2026-11-07T16:32:44+00:00"})
+    respondida = _intercambio(estado="Answered", respuestas=["Sí, disponible"],
+                              modificada="2026-11-07T16:50:00.000Z")
+    with _cli(_ebay_handler(vistos, intercambios=[respondida])) as cli:
+        hilo = con.mensajes(cli, conv)
+        m = con.responder(cli, conv, "Te la enviamos hoy & bien embalada")
+    assert [(x.id_externo, x.direccion) for x in hilo] == [
+        ("6566262590019", ENTRANTE), ("6566262590019-r0", SALIENTE)]
+    rtq = [v[2] for v in vistos if v[0] == "XML" and v[1] == "AddMemberMessageRTQ"][0]
+    assert "<ItemID>880076379067</ItemID>" in rtq
+    assert "<ParentMessageID>6566262590019</ParentMessageID>" in rtq
+    assert "<RecipientID>cuny-53</RecipientID>" in rtq
+    assert "&amp; bien embalada" in rtq            # texto escapado en el XML
+    assert m.id_externo == "6566262590019-r1" and m.direccion == SALIENTE
+
+
+def test_ebay_trading_error_se_explica(sin_cred_ebay):
+    def handler(req):
+        if req.url.path.endswith("/oauth2/token"):
+            return httpx.Response(200, json={"access_token": "acc", "expires_in": 7200})
+        if req.url.path == "/ws/api.dll":
+            return httpx.Response(200, text='<R xmlns="urn:ebay:apis:eBLBaseComponents"><Ack>'
+                                            'Failure</Ack><Errors><LongMessage>Token caducado'
+                                            '</LongMessage></Errors></R>')
+        return httpx.Response(200, json={"total": 0, "conversations": []})
+    con = ce.ConectorEbay(eb.SesionEbay(("app", "cert", "ref")), usuario=YO)
+    with _cli(handler) as cli, pytest.raises(ChatConectorError, match="Token caducado"):
+        con.conversaciones(cli, T0)
 
 
 def test_ebay_sin_credenciales(monkeypatch):
