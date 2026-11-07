@@ -49,8 +49,8 @@ def test_subir_comparte_y_da_el_enlace_directo(tmp_path):
     d = dr.DriveTemporal(SesionFalsa(), registro=tmp_path / "reg.json")
     with _drive_handler(vistos) as cli:
         url = d.subir(cli, foto, "image/jpeg")
-    # La forma probada de verdad 07/11/2026 (respond.io la entregó).
-    assert url == URL.format("FID1")
+    # Imagen: el servidor de imágenes de Google (la web de respond.io la puede pintar).
+    assert url == "https://lh3.googleusercontent.com/d/FID1"
     subida, permiso = vistos
     assert subida[2] == {"uploadType": "multipart", "fields": "id"}
     assert b"Content-Type: image/jpeg" in subida[3] and b"\xff\xd8JPG" in subida[3]
@@ -58,6 +58,14 @@ def test_subir_comparte_y_da_el_enlace_directo(tmp_path):
     assert permiso[1] == "/drive/v3/files/FID1/permissions"
     assert json.loads(permiso[3]) == {"role": "reader", "type": "anyone"}
     assert json.loads((tmp_path / "reg.json").read_text())["pendientes"][0]["id"] == "FID1"
+
+
+def test_video_y_pdf_usan_la_descarga_directa(tmp_path):
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"v")
+    d = dr.DriveTemporal(SesionFalsa(), registro=tmp_path / "reg.json")
+    with _drive_handler([]) as cli:
+        assert d.subir(cli, video, "video/mp4") == URL.format("FID1")
 
 
 def test_si_workspace_no_deja_compartir_se_explica(tmp_path):
