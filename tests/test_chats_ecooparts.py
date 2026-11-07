@@ -222,3 +222,49 @@ def test_factura_a_ecooparts_se_sube(monkeypatch):
     monkeypatch.setattr(service, "enviar_archivo_url", lambda *a: pytest.fail("no es WhatsApp"))
     pw.enviar_pdf_factura("ecooparts:100", {"numero": "PVO-1"})
     assert enviados == [("ecooparts:100", "VO-1.pdf", b"%PDF-1")]
+
+
+def test_formulario_como_jquery():
+    cuerpo = eco.formulario({"function": "send-message", "language[]": ["es", "admin"],
+                             "attachments[0][]": ["a b.jpg", "/chat/uploads/a b.jpg"]})
+    assert parse_qs(cuerpo) == {"function": ["send-message"], "language[]": ["es", "admin"],
+                                "attachments[0][]": ["a b.jpg", "/chat/uploads/a b.jpg"]}
+
+
+def test_con_curl_cffi_el_cuerpo_va_ya_armado(tmp_path, monkeypatch):
+    """Bug real 07/11/2026: curl-cffi convertía la lista del adjunto en su texto
+    («['a', 'b']») y en Ecooparts se veía eso en lugar de la imagen."""
+    recibidos = []
+
+    class Resp:
+        def __init__(self, texto, status=200):
+            self.text, self.status_code = texto, status
+            self.content = texto.encode()
+
+    class ClienteCurl:                         # se identifica como curl-cffi
+        cookies = httpx.Cookies()
+
+        def get(self, url, **k):
+            if "pag=msg" in url:
+                return Resp("document.cookie = 'sb-login=' + 'TOKEN';")
+            return Resp('SB_ACTIVE_AGENT = { id: "314276", x: 1}')
+
+        def post(self, url, data=None, multipart=None, **k):
+            if url.endswith("upload.php"):
+                return Resp('["success","/chat/uploads/07-11-26/11839_foto.jpg"]')
+            recibidos.append(data)
+            return Resp(json.dumps(["success", True]))
+
+    ClienteCurl.__module__ = "curl_cffi.requests"
+    con = eco.ConectorEcooparts(Sesion(), ClienteCurl)
+    monkeypatch.setattr(con._ec, "_post_multipart", lambda cli, url, *a, **k: cli.post(url))
+    foto = tmp_path / "foto.jpg"
+    foto.write_bytes(b"jpeg")
+    conv = con._conv(LISTA[0])
+    enviado = con.responder(None, conv, "", [str(foto)])
+    cuerpo = recibidos[-1]
+    assert isinstance(cuerpo, str)
+    assert parse_qs(cuerpo)["attachments[0][]"] == [
+        "11839_foto.jpg", "/chat/uploads/07-11-26/11839_foto.jpg"]
+    assert parse_qs(cuerpo)["language[]"] == ["es", "admin"]
+    assert enviado.adjuntos[0].url == "https://ecooparts.com/chat/uploads/07-11-26/11839_foto.jpg"
