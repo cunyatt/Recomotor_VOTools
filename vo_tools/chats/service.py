@@ -390,15 +390,15 @@ def enviar_presupuesto(clave: str, presupuesto: dict, atendido_por: str, *,
         raise ChatsError("Enviar presupuestos solo está disponible en WhatsApp.")
     with httpx.Client(timeout=_TIMEOUT) as cli:
         sesion = vc.SesionVO()
-        urls, kms = [], {}
+        urls, fichas = [], {}
         for pz in presupuesto.get("piezas") or []:
             ref = pz.get("id_referencia_plataforma")
             if ref:
                 ficha = erp.ficha_por_id(sesion, cli, ref)
                 urls += ficha["imagenes"]
-                kms[str(ref)] = ficha["km"]
+                fichas[str(ref)] = ficha
         enviados = []
-        primero = vp.texto_disponible(presupuesto, kms)
+        primero = vp.texto_disponible(presupuesto, fichas)
         if primero:
             enviados.append(con.responder(cli, conv, primero))
         con.enviar_imagenes_url(cli, conv, urls)

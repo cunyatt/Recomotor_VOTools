@@ -126,31 +126,57 @@ def mensaje_predefinido(p: dict, atendido_por: str) -> str:
 
 # --- Envío al cliente (pedido 07/11/2026): 1) disponible + km + garantía, 2) fotos del
 # ERP, 3) el mensaje predefinido. Texto 1 propuesto (pendiente de que el usuario lo fije).
-MECANICAS = ("motor", "cambio", "diferencial")   # 2 años o 40.000 km (usuario 07/11/2026)
+# Piezas mecánicas = 2 años o 40.000 km. Tipos de pieza de la tabla del usuario (07/11/2026):
+# caja de cambios, cajas transfer, diferenciales y motores (los eléctricos solo existen en
+# el ERP). Se mira el tipo de VO (pieza.tipo_pieza_id) y el del ERP (ficha.tipo_pieza_id).
+GARANTIA_MECANICA = "2 años o 40.000 km"
+TIPOS_MECANICOS_VO = frozenset({
+    55,                    # CAJA CAMBIOS
+    56, 205, 230, 1764,    # CAJA TRANSFER
+    58, 59, 60, 1320,      # DIFERENCIAL CENTRAL / DELANTERO / TRASERO
+    406,                   # MOTOR COMPLETO
+})
+TIPOS_MECANICOS_ERP = frozenset({
+    97,                    # CAJA CAMBIOS
+    104,                   # CAJA TRANSFER
+    167, 168, 169,         # DIFERENCIAL CENTRAL / DELANTERO / TRASERO
+    297,                   # MOTOR COMPLETO
+    298, 299, 308,         # MOTOR ELECTRICO DELANTERO / TRASERO, MOTOR TRACCION
+})
 
 
-def es_mecanica(pieza: dict) -> bool:
-    nombre = str(pieza.get("nombre") or "").lower()
-    return any(m in nombre for m in MECANICAS)
+def _entero(valor) -> int | None:
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return None
 
 
-def garantia_pieza(pieza: dict) -> str:
-    if es_mecanica(pieza):
-        return "2 años o 40.000 km"
+def es_mecanica(pieza: dict, ficha: dict | None = None) -> bool:
+    """``ficha`` = la del ERP (``erp.ficha_por_id``), con su ``tipo_pieza_id``."""
+    return (_entero(pieza.get("tipo_pieza_id")) in TIPOS_MECANICOS_VO
+            or _entero((ficha or {}).get("tipo_pieza_id")) in TIPOS_MECANICOS_ERP)
+
+
+def garantia_pieza(pieza: dict, ficha: dict | None = None) -> str:
+    if es_mecanica(pieza, ficha):
+        return GARANTIA_MECANICA
     return {3: "1 año", 4: "2 años"}.get(pieza.get("tipo_garantia_id"), "")
 
 
-def texto_disponible(p: dict, kms: dict | None = None) -> str:
-    """``kms`` = {id_referencia_plataforma: km del vehículo en la ficha del ERP}; el
-    kilometraje solo se dice en las piezas mecánicas."""
+def texto_disponible(p: dict, fichas: dict | None = None) -> str:
+    """``fichas`` = {id_referencia_plataforma: ficha del ERP}; el kilometraje
+    (``km`` de la ficha) solo se dice en las piezas mecánicas."""
     partes = []
     for pz in p.get("piezas") or []:
+        ficha = (fichas or {}).get(str(pz.get("id_referencia_plataforma"))) or {}
         frase = f"tenemos disponible la pieza *{pz.get('nombre') or ''}*."
-        km = (kms or {}).get(str(pz.get("id_referencia_plataforma")))
-        if es_mecanica(pz) and km:
-            frase += f" Kilometraje: {int(km):,} km.".replace(",", ".")
-        if garantia_pieza(pz):
-            frase += f" Garantía: {garantia_pieza(pz)}."
+        km = _entero(ficha.get("km"))
+        if es_mecanica(pz, ficha) and km:
+            frase += f" Kilometraje: {km:,} km.".replace(",", ".")
+        garantia = garantia_pieza(pz, ficha)
+        if garantia:
+            frase += f" Garantía: {garantia}."
         partes.append(frase)
     return ("Hola, " + " ".join(partes)) if partes else ""
 

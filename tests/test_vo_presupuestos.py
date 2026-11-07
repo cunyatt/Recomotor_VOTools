@@ -64,15 +64,30 @@ def test_pestana_presupuestos(qapp, monkeypatch):
 
 
 def test_texto_disponible_y_garantia_mecanica():
-    intercooler = {"nombre": "intercooler", "tipo_garantia_id": 4, "id_referencia_plataforma": 1}
-    motor = {"nombre": "MOTOR COMPLETO", "tipo_garantia_id": 4, "id_referencia_plataforma": 2}
-    assert vp.texto_disponible({"piezas": [intercooler]}, {"1": 144544}) == (
+    intercooler = {"nombre": "intercooler", "tipo_garantia_id": 4, "tipo_pieza_id": 399,
+                   "id_referencia_plataforma": 1}
+    motor = {"nombre": "MOTOR COMPLETO", "tipo_garantia_id": 4, "tipo_pieza_id": 406,
+             "id_referencia_plataforma": 2}
+    assert vp.texto_disponible({"piezas": [intercooler]},
+                               {"1": {"km": 144544, "tipo_pieza_id": 214}}) == (
         "Hola, tenemos disponible la pieza *intercooler*. Garantía: 2 años.")
-    assert vp.texto_disponible({"piezas": [motor]}, {"2": 144544}) == (
+    assert vp.texto_disponible({"piezas": [motor]}, {"2": {"km": 144544}}) == (
         "Hola, tenemos disponible la pieza *MOTOR COMPLETO*. Kilometraje: 144.544 km. "
         "Garantía: 2 años o 40.000 km.")
     assert vp.ultimo([{"created_at": "2026-01-01", "id": 1},
                       {"created_at": "2026-05-01", "id": 2}])["id"] == 2
+
+
+def test_mecanica_por_tipo_de_pieza_no_por_nombre():
+    # Un «soporte motor» no es mecánico aunque el nombre lleve «motor».
+    assert not vp.es_mecanica({"nombre": "soporte motor", "tipo_pieza_id": 12})
+    # Caja transfer de VO y diferencial trasero de VO.
+    assert vp.es_mecanica({"nombre": "x", "tipo_pieza_id": 1764})
+    assert vp.es_mecanica({"nombre": "x", "tipo_pieza_id": "60"})
+    # Motor eléctrico: solo tiene tipo en el ERP.
+    assert vp.es_mecanica({"nombre": "motor", "tipo_pieza_id": None}, {"tipo_pieza_id": 308})
+    assert vp.garantia_pieza({"tipo_pieza_id": 999}, {"tipo_pieza_id": 97}) == "2 años o 40.000 km"
+    assert vp.garantia_pieza({"tipo_pieza_id": 999, "tipo_garantia_id": 3}) == "1 año"
 
 
 def test_enviar_presupuesto_en_orden(tmp_path, monkeypatch):
@@ -83,7 +98,8 @@ def test_enviar_presupuesto_en_orden(tmp_path, monkeypatch):
     from src.marketplaces.erp import client as erp
     from vo_tools.chats import service
     monkeypatch.setattr(erp, "ficha_por_id", lambda s, c, ref: {
-        "imagenes": ["https://prometeo-erp.s3.amazonaws.com/prod/imgs/a.jpeg"], "km": 1000})
+        "imagenes": ["https://prometeo-erp.s3.amazonaws.com/prod/imgs/a.jpeg"], "km": 1000,
+        "tipo_pieza_id": 214})
     monkeypatch.setattr("src.crm.vo_client.SesionVO", lambda: object())
     orden = []
     T = datetime(2026, 11, 7, tzinfo=timezone.utc)
