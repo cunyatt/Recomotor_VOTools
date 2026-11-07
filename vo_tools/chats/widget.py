@@ -344,9 +344,9 @@ class ChatsWidget(QWidget):
         self.pestanas.addTab(bandeja, "Bandeja")
         self.whatsapp_web: QWidget | None = None
         self.pestanas.addTab(QWidget(), "WhatsApp Web")
-        # VO dentro de VOTools (07/11/2026): se crea al abrirla o al pulsar un nombre.
-        self.vo_web: QWidget | None = None
-        self.pestanas.addTab(QWidget(), "VO")
+        # Presupuestos de VO del cliente (07/11/2026): se crea al abrirla o al pulsar un nombre.
+        self.presupuestos: QWidget | None = None
+        self.pestanas.addTab(QWidget(), "Presupuestos")
         self.pestanas.currentChanged.connect(self._pestana)
         lay.addWidget(self.pestanas, 1)
 
@@ -479,19 +479,17 @@ class ChatsWidget(QWidget):
             self.whatsapp_web = WhatsAppWeb()
             self._poner_pestana(1, self.whatsapp_web, "WhatsApp Web")
         elif indice == 2:
-            self._abrir_vo()
+            self._abrir_presupuestos()
 
-    def _abrir_vo(self):
-        """La pestaña «VO» (creada la primera vez) y la deja delante."""
-        if self.vo_web is None:
-            from vo_tools.chats.vo_web import VOWeb
-            self.vo_web = VOWeb()
-            self._poner_pestana(2, self.vo_web, "VO")
-            if not getattr(self.vo_web, "pendiente", ""):
-                self.vo_web.buscar_presupuestos("")
+    def _abrir_presupuestos(self):
+        """La pestaña «Presupuestos» (creada la primera vez) y la deja delante."""
+        if self.presupuestos is None:
+            from vo_tools.chats.presupuestos import PresupuestosWidget
+            self.presupuestos = PresupuestosWidget()
+            self._poner_pestana(2, self.presupuestos, "Presupuestos")
         else:
             self.pestanas.setCurrentIndex(2)
-        return self.vo_web
+        return self.presupuestos
 
     def al_cambiar_tema(self) -> None:
         """El hilo lleva colores del tema en su HTML: se vuelve a pintar."""
@@ -632,8 +630,9 @@ class ChatsWidget(QWidget):
             QApplication.clipboard().setText(telefono)
             self.info.mostrar(f"Teléfono {telefono} copiado.", "ok")
         elif enlace.startswith("vo:"):
-            # Pestaña «VO» de VOTools: abre Presupuestos y busca el teléfono solo.
-            self._abrir_vo().buscar_presupuestos(telefono_vo(telefono))
+            # Pestaña «Presupuestos»: los del cliente en VO, con sus acciones.
+            conv = self._conv_actual()
+            self._abrir_presupuestos().buscar(telefono_vo(telefono), conv.cliente if conv else "")
 
     def _hilo_cargado(self, clave: str, resultado) -> None:
         if clave != self.actual:

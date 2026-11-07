@@ -1,0 +1,124 @@
+"""Presupuestos de VO de un cliente (por teléfono) y sus acciones.
+
+Capturado de verdad el 07/11/2026 (VO del usuario, con sus propios presupuestos):
+
+- Buscar: ``GET /presupuestos?page=1&search=<teléfono>&responsable=-1`` →
+  ``{data: {presupuestos: [...], total_items}}``. Cada uno trae ``id, numero
+  (PVO-…), fecha, total, total_envio, total_iva, expirado, fecha_expirado,
+  aceptado, es_venta, checkout_id, cliente{nombre, telefono}, piezas[{nombre,
+  tipo_garantia_id, …}]``.
+- PDF: ``GET /presupuestos/generate_pdf/{id}`` → el PDF directamente.
+- Reactivar: ``GET /presupuestos/{id}/enable`` (GET que cambia datos: alarga
+  ``fecha_expirado``).
+- Abrir: web ``/presupuesto/{id}``. Checkout: ``…/checkout/{checkout_id}``.
+- Mensaje predefinido: lo arma la web de VO sin llamar a nada (al pulsar el
+  número del presupuesto); aquí se reproduce igual (texto real + su código).
+"""
+
+from __future__ import annotations
+
+import httpx
+
+import src.crm.vo_client as vc
+
+WEB = "https://ventaonline.recomotor.com"
+CHECKOUT = "https://checkout.ventaonline.recomotor.com/checkout/{}"
+_TIMEOUT = 60.0
+SIN_GARANTIA = ("En el caso de las centralitas y piezas con componentes eléctricos no podemos "
+                "ofrecer garantía, ya que una vez las vendemos, solo con montarlas en el "
+                "vehículo pueden quedar inservibles, ya sea por una programación fallida o "
+                "cortocircuito en el vehículo del cliente.")
+
+
+class PresupuestosError(RuntimeError):
+    pass
+
+
+def _pedir(sesion: vc.SesionVO, cli: httpx.Client, ruta: str, **kwargs) -> httpx.Response:
+    try:
+        r = cli.get(f"{vc.VO_BASE}{ruta}", headers=vc._headers(sesion, cli), timeout=_TIMEOUT,
+                    **kwargs)
+    except httpx.HTTPError as e:
+        raise PresupuestosError(f"VO: error de red: {e}") from None
+    if r.status_code >= 400:
+        raise PresupuestosError(f"VO: HTTP {r.status_code} en {ruta.split('?')[0]}")
+    return r
+
+
+def buscar_por_telefono(sesion: vc.SesionVO, cli: httpx.Client, telefono: str) -> list[dict]:
+    datos = _pedir(sesion, cli, "/presupuestos", params={
+        "page": "1", "search": telefono, "responsable": "-1"}).json()
+    presupuestos = ((datos or {}).get("data") or {}).get("presupuestos") or []
+    return sorted(presupuestos, key=lambda p: str(p.get("fecha") or ""), reverse=True)
+
+
+def pdf(sesion: vc.SesionVO, cli: httpx.Client, presupuesto_id: int | str) -> bytes:
+    r = _pedir(sesion, cli, f"/presupuestos/generate_pdf/{presupuesto_id}")
+    if not r.content.lstrip().startswith(b"%PDF"):
+        raise PresupuestosError("VO no ha devuelto un PDF.")
+    return r.content
+
+
+def reactivar(sesion: vc.SesionVO, cli: httpx.Client, presupuesto_id: int | str) -> None:
+    _pedir(sesion, cli, f"/presupuestos/{presupuesto_id}/enable")
+
+
+# --- Datos para la pantalla ---------------------------------------------------------
+
+def url_presupuesto(p: dict) -> str:
+    return f"{WEB}/presupuesto/{p.get('id')}"
+
+
+def url_checkout(p: dict) -> str:
+    return CHECKOUT.format(p.get("checkout_id") or "") if p.get("checkout_id") else ""
+
+
+def estado(p: dict) -> str:
+    if p.get("es_venta"):
+        return "Venta"
+    if p.get("expirado"):
+        return "Caducado"
+    return "Activo"
+
+
+def numero_js(valor) -> str:
+    """Como pinta un número JavaScript: 85.2 → «85.2», 85.0 → «85»."""
+    try:
+        n = float(valor)
+    except (TypeError, ValueError):
+        return str(valor or "0")
+    return str(int(n)) if n == int(n) else repr(n)
+
+
+def texto_garantia(piezas: list[dict]) -> str:
+    """Igual que la web de VO: solo cuentan las piezas con garantía 3 (1 año) o 4
+    (2 años)."""
+    con = [p for p in piezas if p.get("tipo_garantia_id") in (3, 4)]
+    if not con:
+        return SIN_GARANTIA
+    tipos = {p.get("tipo_garantia_id") for p in con}
+    texto = "La pieza " if len(con) == 1 else "Las piezas "
+    texto += "".join(f"{p.get('nombre') or ''}, " for p in con)
+    texto += "tiene una garantía de " if len(con) == 1 else "tienen una garantía de "
+    if 3 in tipos:
+        texto += "1" + (" y 2 años." if 4 in tipos else " año")
+    else:
+        texto += "2 años."
+    return texto
+
+
+def mensaje_predefinido(p: dict, atendido_por: str) -> str:
+    """El texto que copia VO al pulsar el número del presupuesto (capturado de
+    verdad 07/11/2026). ``atendido_por`` = usuario de VO de quien lo envía."""
+    nombre = (atendido_por or "").strip()
+    nombre = nombre[:1].upper() + nombre[1:]
+    try:
+        envio = f"{float(p.get('total_envio') or 0):.2f}"
+    except (TypeError, ValueError):
+        envio = "0.00"
+    return (f"El presupuesto *{p.get('numero')}*, tiene un precio de {numero_js(p.get('total'))}€ "
+            f" + {envio}€ de transporte + IVA = *{numero_js(p.get('total_iva'))}€ en TOTAL*. "
+            f"Para ver los detalles del presupuesto *y para realizar el pedido*, entra en el "
+            f"siguiente enlace: {url_checkout(p)}. Por favor, no olvides revisar las "
+            f"condiciones antes de hacer la compra. {texto_garantia(p.get('piezas') or [])} "
+            f"Le ha atendido *{nombre}*.")
