@@ -223,7 +223,9 @@ def test_respondio_abiertas_y_pendiente_por_canales():
         salida = _rio().conversaciones(cli, None)
     assert vistos[0][0] == "POST" and vistos[0][3]["filter"] == cr.FILTRO_ABIERTAS
     a, b = salida
-    assert a.cliente == "Ana Puig" and a.pendiente and a.extra == {"asignado": "Gerard Palau"}
+    assert a.cliente == "Ana Puig" and a.pendiente
+    assert a.extra == {"asignado": "Gerard Palau",
+                       "ultimo_entrante": (T0 + timedelta(seconds=60)).isoformat()}
     assert a.url_portal == "https://app.respond.io/space/224963/inbox/1"
     assert b.cliente == "+34600000002" and b.ultima_direccion == SALIENTE
     assert b.fecha_ultimo == T0 + timedelta(seconds=120)
@@ -251,6 +253,41 @@ def test_respondio_hilo_orden_autor_y_fecha_sin_status():
     assert hilo[1].texto.startswith("[image]")
     assert hilo[2].autor == "Gerard Palau" and hilo[3].autor == "Agente IA"
     assert [m.direccion for m in hilo] == [ENTRANTE, ENTRANTE, SALIENTE, SALIENTE]
+
+
+def test_respondio_fechas_de_entrantes_como_la_api_real():
+    """Visto de verdad 07/11/2026: del más nuevo al más viejo, entrantes sin
+    status, nuestros con timestamp en ms."""
+    ts_ms = int(T0.timestamp()) * 1000
+    mensajes = [  # orden de la API: más nuevo primero
+        {"messageId": 5, "traffic": "incoming", "message": {"type": "text", "text": "¿Y?"},
+         "status": [], "sender": {"source": "contact"}},
+        {"messageId": 4, "traffic": "incoming", "message": {"type": "unsupported"},
+         "status": [], "sender": {"source": "contact"}},
+        {"messageId": 3, "traffic": "outgoing", "message": {"type": "text", "text": "Hola"},
+         "status": [{"value": "sent", "timestamp": ts_ms + 120_000},
+                    {"value": "pending", "timestamp": ts_ms + 60_000}],
+         "sender": {"source": "user", "userId": 7}},
+        {"messageId": 1, "traffic": "incoming", "message": {"type": "text", "text": "Buenas"},
+         "status": [], "sender": {"source": "contact"}}]
+    conv = Conversacion("respondio", "1", "Ana", fecha_ultimo=T0 + timedelta(hours=1),
+                        extra={"ultimo_entrante": (T0 + timedelta(minutes=30)).isoformat()})
+    with _cli(_rio_handler([], mensajes=mensajes)) as cli:
+        hilo = _rio().mensajes(cli, conv)
+    assert [m.id_externo for m in hilo] == ["1", "3", "4", "5"]
+    assert hilo[0].fecha == T0 + timedelta(minutes=1)     # sin fecha: la del siguiente
+    assert hilo[1].fecha == T0 + timedelta(minutes=1)     # el primer status (pending)
+    assert hilo[2].fecha == hilo[3].fecha == T0 + timedelta(minutes=30)  # lastIncoming
+    assert hilo[2].texto.startswith("[mensaje que respond.io")
+    assert hilo[0].autor == "" and hilo[0].direccion == ENTRANTE
+
+
+def test_respondio_filtro_por_estado_abierto():
+    assert cr.FILTRO_ABIERTAS == {"$or": [
+        {"category": "contactField", "field": "status", "operator": "isEqualTo",
+         "value": "open"},
+        {"category": "contactField", "field": "status", "operator": "isEqualTo",
+         "value": "pending"}]}
 
 
 def test_respondio_responder_y_429_reintenta():

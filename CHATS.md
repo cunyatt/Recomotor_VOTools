@@ -12,7 +12,7 @@ mientras lo prueba Marc. Se actualiza solo cada 5 minutos con la pantalla abiert
 | Plataforma | Cómo | Leer | Responder | Estado |
 |---|---|---|---|---|
 | eBay | API oficial Commerce Message v1 | Sí | Sí | Lectura probada de verdad (scope OK, 1.560 conversaciones). Envío sin probar. |
-| WhatsApp (respond.io) | Developer API v2 | Sí | Sí | Hecho según la documentación; **sin probar** (falta el token). |
+| WhatsApp (respond.io) | Developer API v2 | Sí | Sí | Lectura probada de verdad (28 conversaciones abiertas del espacio VO). Envío sin probar. |
 | WhatsApp Web | Web oficial incrustada (pestaña) | — | — | Se usa como en Chrome. |
 
 ## Configuración (avatar → «Contraseñas…»)
@@ -34,10 +34,10 @@ sin el JSON original de las API) y `whatsapp_web\` (sesión de WhatsApp Web).
 
 ## Pendiente de confirmar contra la API real
 
-- respond.io: que el filtro `assigneeUserId exists` devuelva las conversaciones abiertas
-  (la API no tiene «listar conversaciones»; los workflows desasignan al cerrar); orden y
-  fecha de cada mensaje de `message/list` (solo hay `status[].timestamp`); enlace
-  `app.respond.io/space/<espacio>/inbox/<contacto>`.
+- respond.io: enlace `app.respond.io/space/<espacio>/inbox/<contacto>` y primer envío real.
+  Ya comprobado (07/11/2026): conversaciones abiertas = filtro `status isEqualTo open|pending`
+  (no documentado, pero la API lo valida; «con asignado» se dejaba 13 de 28); los mensajes
+  entrantes no traen fecha: se estima con los vecinos y la del último entrante es exacta.
 - eBay: primer envío real con `send_message`.
 - Instalador: `VOTools.spec` excluye Qt WebEngine; para repartir el módulo con WhatsApp Web
   hay que quitarlo de `excludes` (el .exe crece).
