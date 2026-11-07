@@ -69,7 +69,8 @@ def _conector(llamadas, *, sesion_caducada=False):
             estado["caducada"] = False
             return httpx.Response(200, text="invalid-session")
         respuesta = {"get-conversations": LISTA, "get-conversation": HILO,
-                     "send-message": {"message-id": 99}}[datos["function"][0]]
+                     "send-message": {"message-id": 99},
+                     "update-conversation-status": True}[datos["function"][0]]
         return httpx.Response(200, text=json.dumps(["success", respuesta]))
 
     return eco.ConectorEcooparts(
@@ -173,3 +174,51 @@ def test_sin_credenciales(monkeypatch, tmp_path):
     monkeypatch.setattr(ec, "_appdata_dir", lambda: tmp_path)
     with pytest.raises(SinCredencialesChatError):
         eco.ConectorEcooparts()
+
+
+def test_archivar_como_la_web():
+    llamadas = []
+    con = _conector(llamadas)
+    con.cerrar(None, con._conv(LISTA[0]))
+    assert llamadas[-1]["function"] == ["update-conversation-status"]
+    assert llamadas[-1]["conversation_id"] == ["100"] and llamadas[-1]["status_code"] == ["3"]
+
+
+def test_pedido_ep_busca_la_venta_y_su_presupuesto(monkeypatch):
+    from src.crm import vo_presupuestos as vp
+    ventas = {"data": {"ventas": [
+        {"codigo_pedido": "EP11965062659", "presupuesto_id": 84338, "factura_id": 5,
+         "numero": "VO-2626127"},
+        {"codigo_pedido": "EP119650626599", "presupuesto_id": 1}]}}          # otro código
+    pedidos = []
+    monkeypatch.setattr(vp.vc, "buscar_ventas_por_pedido", lambda s, c, q: ventas)
+
+    class R:
+        def __init__(self, d):
+            self._d = d
+
+        def json(self):
+            return self._d
+
+    def pedir(s, c, ruta, **k):
+        pedidos.append(ruta)
+        return R({"data": {"id": 84338, "numero": "PVO-2631969", "es_venta": True}})
+
+    monkeypatch.setattr(vp, "_pedir", pedir)
+    ps = vp.buscar(None, None, " EP11965062659 ")
+    assert pedidos == ["/presupuestos/84338"] and ps[0]["numero"] == "PVO-2631969"
+    assert vp.venta_de(None, None, ps[0])["numero"] == "VO-2626127"   # sin volver a buscar
+    monkeypatch.setattr(vp, "buscar_por_telefono", lambda s, c, t: ["tel"])
+    assert vp.buscar(None, None, "648584135") == ["tel"]
+
+
+def test_factura_a_ecooparts_se_sube(monkeypatch):
+    from vo_tools.chats import presupuestos as pw
+    from vo_tools.chats import service
+    enviados = []
+    monkeypatch.setattr(pw, "_con_vo", lambda f, *a: ("VO-1.pdf", b"%PDF-1"))
+    monkeypatch.setattr(service, "enviar_pdf", lambda clave, nombre, contenido, texto="":
+                        enviados.append((clave, nombre, contenido)) or "ok")
+    monkeypatch.setattr(service, "enviar_archivo_url", lambda *a: pytest.fail("no es WhatsApp"))
+    pw.enviar_pdf_factura("ecooparts:100", {"numero": "PVO-1"})
+    assert enviados == [("ecooparts:100", "VO-1.pdf", b"%PDF-1")]

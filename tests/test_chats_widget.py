@@ -378,3 +378,28 @@ def test_ecooparts_fotos_del_erp_se_adjuntan(qapp, tmp_path, monkeypatch):
     p.tabla.selectRow(1)                                             # «EP…» = pedido
     assert p.btn_fotos_erp.isHidden()
     p.close()
+
+
+def test_ecooparts_como_ebay_y_archivar(qapp, tmp_path, monkeypatch):
+    respondida = _c("ecooparts", "7", 2, SALIENTE, "Eva")
+    pendiente = _c("ecooparts", "6", 1, ENTRANTE, "Luis")
+    pendiente.referencia = "EP11965062659"
+    assert w.oculta(respondida) and not w.oculta(pendiente)
+    assert w.busqueda_vo(pendiente) == "EP11965062659" and w.busqueda_vo(respondida) == ""
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    cache.poner_conversaciones([respondida, pendiente])
+    p = w.ChatsWidget(cache=cache, auto=False, ajustes=_ajustes(
+        tmp_path, orden=w.ORDEN_PENDIENTES, equipo=w.EQUIPO_TODOS))
+    assert p.tabla.rowCount() == 1                                   # la respondida no sale
+    llamadas = []
+    monkeypatch.setattr(w, "run_in_thread", lambda f, *a, **k: llamadas.append((f.__name__, a, k)))
+    p.tabla.selectRow(0)
+    assert p.btn_cerrar.text() == "Archivar" and not p.btn_cerrar.isHidden()
+    assert p.btn_asignar.isHidden()
+    monkeypatch.setattr(w.components, "confirmar", lambda *a: False)
+    p.cerrar_conversacion()
+    assert all(n != "cerrar" for n, *_ in llamadas)                  # dijo que no
+    monkeypatch.setattr(w.components, "confirmar", lambda *a: True)
+    p.cerrar_conversacion()
+    assert llamadas[-1][0] == "cerrar" and llamadas[-1][1] == ("ecooparts:6",)
+    p.close()

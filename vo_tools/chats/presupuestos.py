@@ -36,8 +36,9 @@ def _con_vo(funcion, *args):
         return funcion(vc.SesionVO(), cli, *args)
 
 
-def buscar(telefono: str) -> list[dict]:
-    return _con_vo(vp.buscar_por_telefono, telefono)
+def buscar(texto: str) -> list[dict]:
+    """Teléfono (WhatsApp) o pedido «EP…» (Ecooparts)."""
+    return _con_vo(vp.buscar, texto)
 
 
 def enviar_pdf_presupuesto(clave_conv: str, p: dict) -> str:
@@ -47,9 +48,18 @@ def enviar_pdf_presupuesto(clave_conv: str, p: dict) -> str:
 
 
 def enviar_pdf_factura(clave_conv: str, p: dict) -> str:
+    """WhatsApp: la URL de VO tal cual (así llega como «VO-….pdf»). Ecooparts:
+    se baja y se sube como un adjunto más."""
     from vo_tools.chats import service
-    codigo, url = _con_vo(vp.url_factura, p)
-    return service.enviar_archivo_url(clave_conv, url, f"{codigo}.pdf")
+    if es_whatsapp(clave_conv):
+        codigo, url = _con_vo(vp.url_factura, p)
+        return service.enviar_archivo_url(clave_conv, url, f"{codigo}.pdf")
+    nombre, contenido = _con_vo(vp.pdf_factura, p)
+    return service.enviar_pdf(clave_conv, nombre, contenido)
+
+
+def es_whatsapp(clave_conv: str) -> bool:
+    return clave_conv.startswith("respondio:")
 
 
 def reactivar(presupuesto_id) -> None:
@@ -114,6 +124,7 @@ class PresupuestosWidget(QWidget):
 
     # --- Buscar -------------------------------------------------------------------
     def buscar(self, telefono: str, cliente: str = "", clave_conv: str = "") -> None:
+        """``telefono`` = teléfono (WhatsApp) o pedido «EP…» (Ecooparts)."""
         if not telefono:
             return
         if clave_conv:
@@ -153,8 +164,12 @@ class PresupuestosWidget(QWidget):
         self.btn_checkout.setEnabled(bool(p and p.get("checkout_id")))
         self.btn_reactivar.setEnabled(bool(p and not p.get("es_venta")))
         al_cliente = bool(p and self.clave_conv and not self._enviando)
-        self.btn_enviar.setEnabled(al_cliente)
-        self.btn_pdf.setEnabled(al_cliente)
+        # Ecooparts: solo la factura (no se mandan presupuestos; usuario 07/11/2026).
+        whatsapp = es_whatsapp(self.clave_conv)
+        self.btn_enviar.setVisible(whatsapp or not self.clave_conv)
+        self.btn_pdf.setVisible(whatsapp or not self.clave_conv)
+        self.btn_enviar.setEnabled(al_cliente and whatsapp)
+        self.btn_pdf.setEnabled(al_cliente and whatsapp)
         self.btn_factura.setEnabled(bool(al_cliente and p.get("es_venta")))
 
     def abrir(self) -> None:

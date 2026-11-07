@@ -108,11 +108,14 @@ def ordenar_por(convs: list[Conversacion], orden: str) -> list[Conversacion]:
                   reverse=orden != ORDEN_ANTIGUOS)
 
 
+SOLO_PENDIENTES = ("ebay", "ecooparts")
+
+
 def oculta(c: Conversacion, mantener: str | None = None) -> bool:
-    """eBay: las ya respondidas desaparecen (decisión del usuario 07/11/2026); si el
-    comprador vuelve a escribir, vuelve a salir como pendiente. La que está abierta
-    (``mantener``) se queda hasta cambiar de conversación."""
-    return c.plataforma == "ebay" and not c.pendiente and c.clave != mantener
+    """eBay y Ecooparts: las ya respondidas desaparecen (decisión del usuario
+    07/11/2026); si el cliente vuelve a escribir, vuelve a salir como pendiente. La
+    que está abierta (``mantener``) se queda hasta cambiar de conversación."""
+    return c.plataforma in SOLO_PENDIENTES and not c.pendiente and c.clave != mantener
 
 
 def filtrar(convs: list[Conversacion], plataforma: str, estado: str, texto: str = "",
@@ -165,6 +168,19 @@ def telefono_de(conv: Conversacion | None) -> str:
         return ""
     ref = (conv.referencia or "").strip()
     return ref if ref.lstrip("+").replace(" ", "").isdigit() else ""
+
+
+def busqueda_vo(conv: Conversacion | None) -> str:
+    """Con qué se buscan sus presupuestos en VO: el teléfono (WhatsApp) o el
+    código de pedido «EP…» (Ecooparts; usuario 07/11/2026)."""
+    telefono = telefono_de(conv)
+    if telefono:
+        return telefono_vo(telefono)
+    if conv and conv.plataforma == "ecooparts":
+        from src.crm.vo_presupuestos import RE_PEDIDO_ECOOPARTS
+        ref = (conv.referencia or "").strip()
+        return ref if RE_PEDIDO_ECOOPARTS.match(ref) else ""
+    return ""
 
 
 def telefono_vo(telefono: str) -> str:
@@ -608,11 +624,11 @@ class ChatsWidget(QWidget):
                       on_error=lambda e, k=conv.clave: self._fallo_hilo(k, e))
 
     def _pintar_cabecera(self, conv: Conversacion) -> None:
-        """Nombre (clic: VO, presupuestos de ese teléfono) y teléfono (clic: copiar).
-        Solo WhatsApp tiene teléfono."""
+        """Nombre (clic: VO, presupuestos de ese teléfono o pedido «EP…») y teléfono
+        (clic: copiar). Solo WhatsApp tiene teléfono."""
         telefono = telefono_de(conv)
         nombre = html.escape(conv.cliente)
-        if telefono:
+        if busqueda_vo(conv):
             nombre = f"<a href='vo:'>{nombre}</a>"
         self.titulo.setText(f"{nombre} · {nombre_plataforma(conv.plataforma)}")
         partes = []
@@ -627,17 +643,14 @@ class ChatsWidget(QWidget):
         self.detalle.setText("  ·  ".join(partes))
 
     def _enlace_cabecera(self, enlace: str) -> None:
-        telefono = telefono_de(self._conv_actual())
-        if not telefono:
-            return
-        if enlace.startswith("tel:"):
+        conv = self._conv_actual()
+        telefono = telefono_de(conv)
+        if enlace.startswith("tel:") and telefono:
             QApplication.clipboard().setText(telefono)
             self.info.mostrar(f"Teléfono {telefono} copiado.", "ok")
-        elif enlace.startswith("vo:"):
+        elif enlace.startswith("vo:") and busqueda_vo(conv):
             # Pestaña «Presupuestos»: los del cliente en VO, con sus acciones.
-            conv = self._conv_actual()
-            self._abrir_presupuestos().buscar(telefono_vo(telefono), conv.cliente if conv else "",
-                                              conv.clave if conv else "")
+            self._abrir_presupuestos().buscar(busqueda_vo(conv), conv.cliente, conv.clave)
 
     def _hilo_cargado(self, clave: str, resultado) -> None:
         if clave != self.actual:
@@ -699,17 +712,25 @@ class ChatsWidget(QWidget):
 
     def cerrar_conversacion(self) -> None:
         conv = self._conv_actual()
-        if not service.gestionable(conv) or self._gestionando:
+        archivar = service.archivable(conv)
+        if not (service.gestionable(conv) or archivar) or self._gestionando:
             return
-        if not components.confirmar(self, "Cerrar conversación",
-                                    f"Se cerrará la conversación con {conv.cliente} en "
-                                    "respond.io y saldrá de la bandeja."):
+        if archivar:
+            titulo, texto = ("Archivar conversación",
+                             f"Se archivará la conversación con {conv.cliente} en Ecooparts y "
+                             "saldrá de la bandeja.")
+        else:
+            titulo, texto = ("Cerrar conversación",
+                             f"Se cerrará la conversación con {conv.cliente} en respond.io y "
+                             "saldrá de la bandeja.")
+        if not components.confirmar(self, titulo, texto):
             return
         self._gestionando = True
         self._botones()
         run_in_thread(service.cerrar, conv.clave, confirmado=True, cache=self.cache,
-                      on_ok=lambda _r: self._gestion_hecha("Conversación cerrada.",
-                                                           cerrada=True),
+                      on_ok=lambda _r: self._gestion_hecha(
+                          "Conversación archivada." if archivar else "Conversación cerrada.",
+                          cerrada=True),
                       on_error=self._fallo_gestion)
 
     def _gestion_hecha(self, texto: str, cerrada: bool = False) -> None:
@@ -749,9 +770,12 @@ class ChatsWidget(QWidget):
         conv = self._conv_actual()
         self.btn_portal.setEnabled(bool(conv and conv.url_portal))
         gestionable = service.gestionable(conv)
-        for b in (self.btn_asignar, self.btn_cerrar):
-            b.setVisible(gestionable)
-            b.setEnabled(gestionable and not self._gestionando)
+        archivable = service.archivable(conv)
+        self.btn_asignar.setVisible(gestionable)
+        self.btn_asignar.setEnabled(gestionable and not self._gestionando)
+        self.btn_cerrar.setVisible(gestionable or archivable)
+        self.btn_cerrar.setEnabled((gestionable or archivable) and not self._gestionando)
+        self.btn_cerrar.setText("Archivar" if archivable else "Cerrar conversación")
         hay_algo = bool(self.respuesta.toPlainText().strip() or (
             service.admite_adjuntos(conv) and self._adjuntos_actuales()))
         listo = bool(conv and self.mensajes and hay_algo and not self._enviando)

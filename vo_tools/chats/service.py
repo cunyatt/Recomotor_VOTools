@@ -253,6 +253,11 @@ def gestionable(conv: Conversacion | None) -> bool:
     return bool(conv and conv.plataforma == "respondio")
 
 
+def archivable(conv: Conversacion | None) -> bool:
+    """Ecooparts: «Archivar» (sale de la bandeja; usuario 07/11/2026)."""
+    return bool(conv and conv.plataforma == "ecooparts")
+
+
 def agentes(plataforma: str = "respondio",
             lista: list[ConectorChat] | None = None) -> list[tuple[str, str, str]]:
     con = _conector(plataforma, lista)
@@ -391,7 +396,9 @@ def enviar_pdf(clave: str, nombre: str, contenido: bytes, texto: str = "", *,
     cache = cache or CacheChats()
     conv = _conversacion(cache, clave)
     if not admite_adjuntos(conv):
-        raise ChatsError("Para enviar PDF a WhatsApp hace falta el permiso de Google Drive.")
+        raise ChatsError("Para enviar PDF a WhatsApp hace falta el permiso de Google Drive."
+                         if conv.plataforma == "respondio"
+                         else "Esta conversación no admite archivos.")
     con = _conector(conv.plataforma, lista)
     carpeta = Path(tempfile.mkdtemp(prefix="votools_pdf_"))
     try:

@@ -21,6 +21,8 @@ Capturado de verdad el 07/11/2026 (VO del usuario, con sus propios presupuestos)
 
 from __future__ import annotations
 
+import re
+
 import httpx
 
 import src.crm.vo_client as vc
@@ -56,6 +58,36 @@ def buscar_por_telefono(sesion: vc.SesionVO, cli: httpx.Client, telefono: str) -
     return sorted(presupuestos, key=lambda p: str(p.get("fecha") or ""), reverse=True)
 
 
+RE_PEDIDO_ECOOPARTS = re.compile(r"^EP\d{6,}$")
+
+
+def buscar_por_pedido(sesion: vc.SesionVO, cli: httpx.Client, codigo: str) -> list[dict]:
+    """Pedido de Ecooparts («EP…», usuario 07/11/2026). El buscador de presupuestos
+    no lo encuentra; el de ventas sí (``codigo_pedido`` exacto) y la venta trae
+    ``presupuesto_id``: se lee ese presupuesto (mismos campos que la lista)."""
+    try:
+        ventas = vc.lista_desde_respuesta(vc.buscar_ventas_por_pedido(sesion, cli, codigo))
+    except httpx.HTTPError as e:
+        raise PresupuestosError(f"VO: no se ha podido buscar el pedido: {e}") from None
+    salida = []
+    for v in ventas:
+        if str(v.get("codigo_pedido") or "").strip() != codigo or not v.get("presupuesto_id"):
+            continue
+        datos = _pedir(sesion, cli, f"/presupuestos/{v['presupuesto_id']}").json() or {}
+        p = datos.get("data") if isinstance(datos.get("data"), dict) else datos
+        if p:
+            salida.append({**p, "_venta": v})
+    return sorted(salida, key=lambda p: str(p.get("fecha") or ""), reverse=True)
+
+
+def buscar(sesion: vc.SesionVO, cli: httpx.Client, texto: str) -> list[dict]:
+    """Teléfono (WhatsApp) o código de pedido de Ecooparts."""
+    texto = (texto or "").strip()
+    if RE_PEDIDO_ECOOPARTS.match(texto):
+        return buscar_por_pedido(sesion, cli, texto)
+    return buscar_por_telefono(sesion, cli, texto)
+
+
 def pdf(sesion: vc.SesionVO, cli: httpx.Client, presupuesto_id: int | str) -> bytes:
     r = _pedir(sesion, cli, f"/presupuestos/generate_pdf/{presupuesto_id}")
     if not r.content.lstrip().startswith(b"%PDF"):
@@ -83,6 +115,8 @@ def venta_de(sesion: vc.SesionVO, cli: httpx.Client, p: dict) -> dict | None:
     """La venta de VO que salió de este presupuesto (None si no se vendió)."""
     if not p.get("es_venta"):
         return None
+    if p.get("_venta"):                        # ya viene de buscar_por_pedido
+        return p["_venta"]
     try:
         ventas = vc.lista_desde_respuesta(vc.buscar_ventas_por_pedido(sesion, cli, p.get("numero")))
     except httpx.HTTPError as e:
@@ -109,6 +143,19 @@ def texto_pdf_presupuesto(p: dict) -> str:
     """Va antes del PDF: WhatsApp lo muestra como «download.pdf» (usuario 07/11/2026:
     se deja así y se avisa con un mensaje)."""
     return f"Le pasamos el PDF del presupuesto *{p.get('numero')}*."
+
+
+def pdf_factura(sesion: vc.SesionVO, cli: httpx.Client, p: dict) -> tuple[str, bytes]:
+    """(«VO-….pdf», PDF) de la factura: para las plataformas a las que hay que
+    subir el archivo (Ecooparts)."""
+    codigo, url = url_factura(sesion, cli, p)
+    try:
+        contenido = vc.descargar_pdf(url)
+    except httpx.HTTPError as e:
+        raise PresupuestosError(f"VO: no se ha podido descargar la factura: {e}") from None
+    if not contenido.lstrip().startswith(b"%PDF"):
+        raise PresupuestosError("VO no ha devuelto un PDF de la factura.")
+    return f"{codigo}.pdf", cabecera_al_principio(contenido)
 
 
 # --- Datos para la pantalla ---------------------------------------------------------
