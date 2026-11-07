@@ -12,7 +12,7 @@ mientras lo prueba Marc. Se actualiza solo cada 5 minutos con la pantalla abiert
 | Plataforma | Cómo | Leer | Responder | Estado |
 |---|---|---|---|---|
 | eBay | Trading API (GetMyMessages + AddMemberMessageRTQ) | Sí | Sí | Lectura y envío probados de verdad. Solo se ven las pendientes. |
-| WhatsApp (respond.io) | Developer API v2 | Sí | Sí | Lectura probada de verdad (28 conversaciones abiertas del espacio VO). Envío sin probar. |
+| WhatsApp (respond.io) | Developer API v2 (+ Google Drive para archivos) | Sí | Sí | Lectura, envío de texto y de archivos probados de verdad. |
 | WhatsApp Web | Web oficial incrustada (pestaña) | — | — | Se usa como en Chrome. |
 
 ## Configuración (avatar → «Contraseñas…»)
