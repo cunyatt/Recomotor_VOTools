@@ -442,6 +442,10 @@ class ChatsWidget(QWidget):
         self.btn_adjuntar = Button("Adjuntar…", "secundario",
                                    lambda: self.elegir_adjuntos())
         botones.addWidget(self.btn_adjuntar)
+        # Ecooparts: fotos del ERP de la pieza del anuncio, como adjuntos (07/11/2026).
+        self.btn_fotos_erp = Button("📷 Fotos del ERP", "secundario",
+                                    lambda: self.adjuntar_fotos_erp())
+        botones.addWidget(self.btn_fotos_erp)
         # DeepL: lo escrito en castellano se envía en el idioma del cliente (07/11/2026).
         self.chk_traducir = QCheckBox("Traducir")
         self.chk_traducir.setChecked(True)
@@ -780,6 +784,11 @@ class ChatsWidget(QWidget):
         self.btn_adjuntar.setToolTip(
             "" if adjuntar else "Para enviar archivos por WhatsApp, en «Correos» pulsa "
                                 "«Conectar Gmail» otra vez y acepta Google Drive.")
+        pieza = service.id_pieza_erp(conv)
+        self.btn_fotos_erp.setVisible(bool(pieza) and not comentando)
+        self.btn_fotos_erp.setEnabled(bool(pieza) and adjuntar and not self._enviando)
+        self.btn_fotos_erp.setToolTip(f"Adjunta las fotos de la pieza {pieza} del ERP"
+                                      if pieza else "")
         self._pintar_adjuntos()
 
     # --- Imágenes para enviar (eBay) -------------------------------------------
@@ -801,11 +810,40 @@ class ChatsWidget(QWidget):
         filtro = service.FILTRO_ARCHIVOS.get(conv.plataforma if conv else "", "")
         rutas, _ = QFileDialog.getOpenFileNames(self, "Archivos para enviar", "", filtro)
         if rutas:
-            todas = (self._adjuntos_actuales() + rutas)[:5]
-            if len(self._adjuntos_actuales()) + len(rutas) > 5:
-                self.info.mostrar("Como mucho 5 archivos por mensaje.", "aviso")
-            self.adjuntos[self.actual] = todas
+            self._anadir_adjuntos(rutas)
+
+    def _anadir_adjuntos(self, rutas: list[str], clave: str | None = None) -> None:
+        clave = clave or self.actual
+        if not clave:
+            return
+        conv = next((c for c in self.conversaciones if c.clave == clave), None)
+        maximo = service.max_adjuntos(conv)
+        previas = self.adjuntos.get(clave, [])
+        nuevas = [r for r in rutas if r not in previas]
+        if len(previas) + len(nuevas) > maximo:
+            self.info.mostrar(f"Como mucho {maximo} archivos por mensaje.", "aviso")
+        self.adjuntos[clave] = (previas + nuevas)[:maximo]
+        self._botones()
+
+    def adjuntar_fotos_erp(self) -> None:
+        conv = self._conv_actual()
+        pieza = service.id_pieza_erp(conv)
+        if not pieza:
+            return
+        clave = conv.clave
+        self.btn_fotos_erp.setEnabled(False)
+        self.info.mostrar(f"Bajando las fotos de la pieza {pieza} del ERP…", "info")
+
+        def listo(rutas: list[str]) -> None:
+            self._anadir_adjuntos(rutas, clave)
+            self.info.mostrar(f"{len(rutas)} foto(s) del ERP adjuntadas: revisa y pulsa "
+                              "«Enviar».", "ok")
+
+        def fallo(exc: BaseException) -> None:
+            self.info.mostrar(describir_error(exc), "error")
             self._botones()
+
+        run_in_thread(service.fotos_erp, pieza, on_ok=listo, on_error=fallo)
 
     def quitar_adjuntos(self) -> None:
         self.adjuntos.pop(self.actual or "", None)

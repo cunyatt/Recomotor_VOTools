@@ -321,8 +321,11 @@ def cerrar(clave: str, *, confirmado: bool, cache: CacheChats | None = None,
 # Tipos que se pueden ENVIAR por plataforma (lo mismo que ``Capacidades.adjuntos`` de
 # cada conector; aquí para que la pantalla lo sepa sin crear conectores).
 ADJUNTOS_ENVIABLES = {"ebay": ("imagen",),
-                      "respondio": ("imagen", "video", "audio", "archivo")}
+                      "respondio": ("imagen", "video", "audio", "archivo"),
+                      "ecooparts": ("imagen", "archivo")}
+MAX_ADJUNTOS = {"ecooparts": 10}   # el resto, 5
 FILTRO_ARCHIVOS = {
+    "ecooparts": "Imágenes y PDF (*.jpg *.jpeg *.png *.gif *.webp *.pdf)",
     "ebay": "Imágenes (*.jpg *.jpeg *.png *.gif *.webp)",
     "respondio": "Imágenes, vídeos, audios y PDF (*.jpg *.jpeg *.png *.webp *.mp4 *.3gp "
                  "*.mp3 *.ogg *.opus *.m4a *.aac *.amr *.pdf)",
@@ -404,6 +407,44 @@ def enviar_pdf(clave: str, nombre: str, contenido: bytes, texto: str = "", *,
     _resumir(conv, mensajes)
     cache.guardar()
     return f"{nombre} enviado al cliente."
+
+
+def max_adjuntos(conv: Conversacion | None) -> int:
+    return MAX_ADJUNTOS.get(conv.plataforma if conv else "", 5)
+
+
+def id_pieza_erp(conv: Conversacion | None) -> str:
+    """Id de la pieza (``id_referencia_plataforma``) si la conversación es de un
+    anuncio de Ecooparts; si no, vacío."""
+    if not conv or conv.plataforma != "ecooparts":
+        return ""
+    from src.chats import ecooparts
+    return ecooparts.id_pieza(conv)
+
+
+def fotos_erp(id_pieza: str, carpeta: Path | None = None) -> list[str]:
+    """Descarga las fotos de la pieza del ERP (la principal primero) para
+    adjuntarlas a la respuesta; quien atiende las revisa y pulsa «Enviar»."""
+    import src.crm.vo_client as vc
+    from src.marketplaces.erp import client as erp
+    carpeta = carpeta or (medios.appdata_dir() / "chats_erp" / id_pieza)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    rutas = []
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        ficha = erp.ficha_por_id(vc.SesionVO(), cli, id_pieza)
+        if not ficha["imagenes"]:
+            raise ChatsError(f"El ERP no tiene fotos de la pieza {id_pieza}.")
+        for i, url in enumerate(ficha["imagenes"], 1):
+            sufijo = Path(url.split("?")[0]).suffix or ".jpg"
+            destino = carpeta / f"{id_pieza}_{i}{sufijo}"
+            if not destino.exists():
+                r = cli.get(url)
+                if r.status_code != 200:
+                    raise ChatsError(f"ERP: no se ha podido bajar la foto {i} "
+                                     f"(HTTP {r.status_code}).")
+                destino.write_bytes(r.content)
+            rutas.append(str(destino))
+    return rutas
 
 
 def enviar_archivo_url(clave: str, url: str, nombre: str, *,

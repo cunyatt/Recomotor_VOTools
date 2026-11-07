@@ -57,6 +57,12 @@ def _conector(llamadas, *, sesion_caducada=False):
             return httpx.Response(200, text="<script>document.cookie = 'sb-login=' + 'TOKEN';</script>")
         if req.method == "GET" and req.url.path == "/chat/admin.php":
             return httpx.Response(200, text='var SB_ACTIVE_AGENT = { id: "314276", email: "x"}')
+        if req.url.path == "/chat/include/upload.php":
+            llamadas.append({"subida": req.content})
+            if b"virus.exe" in req.content:
+                return httpx.Response(200, text='["success","extension_error"]')
+            return httpx.Response(200, text='["success","https://ecooparts.com/chat/uploads/'
+                                             '07-11-26/4242_foto.jpg"]')
         datos = parse_qs(req.content.decode())
         llamadas.append(datos)
         if estado["caducada"]:
@@ -108,13 +114,57 @@ def test_responder_como_la_web_y_reentra_si_caduca():
     assert len(llamadas) == 2                                       # 1.ª caducada, reintento
 
 
-def test_responder_valida():
+def test_responder_valida(tmp_path):
     con = _conector([])
     conv = con._conv(LISTA[0])
     with pytest.raises(ValueError):
         con.responder(None, conv, "   ")
-    with pytest.raises(ValueError):
-        con.responder(None, conv, "hola", ["a.jpg"])
+    with pytest.raises(ValueError, match="No se encuentra"):
+        con.responder(None, conv, "hola", [str(tmp_path / "no.jpg")])
+    exe = tmp_path / "virus.exe"
+    exe.write_bytes(b"x")
+    with pytest.raises(ValueError, match="solo imágenes y PDF"):
+        con.responder(None, conv, "hola", [str(exe)])
+
+
+def test_responder_con_adjuntos_como_la_web(tmp_path):
+    llamadas = []
+    con = _conector(llamadas)
+    foto = tmp_path / "foto.jpg"
+    foto.write_bytes(b"\xff\xd8jpeg")
+    enviado = con.responder(None, con._conv(LISTA[0]), "", [str(foto)])
+    assert b'name="file"; filename="foto.jpg"' in llamadas[0]["subida"]
+    envio = llamadas[-1]
+    assert envio["function"] == ["send-message"]
+    assert envio["attachments[0][]"] == [
+        "4242_foto.jpg", "https://ecooparts.com/chat/uploads/07-11-26/4242_foto.jpg"]
+    assert "message" not in envio or envio["message"] == [""]
+    assert enviado.adjuntos[0].tipo == IMAGEN and enviado.adjuntos[0].local == str(foto)
+
+
+def test_id_de_pieza_del_titulo():
+    con = _conector([])
+    assert eco.id_pieza(con._conv(LISTA[0])) == "725735"
+    assert eco.id_pieza(con._conv(LISTA[1])) == ""        # «EP…» = pedido, sin pieza
+
+
+def test_fotos_erp_se_bajan_para_adjuntar(tmp_path, monkeypatch):
+    from src.marketplaces.erp import client as erp
+    from vo_tools.chats import service
+    monkeypatch.setattr("src.crm.vo_client.SesionVO", lambda: object())
+    monkeypatch.setattr(erp, "ficha_por_id", lambda s, c, ref: {
+        "imagenes": ["https://s3/imgs/a.jpeg", "https://s3/imgs/b.jpg"], "km": None,
+        "tipo_pieza_id": 1})
+    real = httpx.Client
+    monkeypatch.setattr(service.httpx, "Client", lambda **k: real(
+        transport=httpx.MockTransport(lambda req: httpx.Response(200, content=b"IMG"))))
+    rutas = service.fotos_erp("1044107", tmp_path)
+    assert [p.split("\\")[-1].split("/")[-1] for p in rutas] == ["1044107_1.jpeg", "1044107_2.jpg"]
+    assert all(open(p, "rb").read() == b"IMG" for p in rutas)
+    monkeypatch.setattr(erp, "ficha_por_id", lambda s, c, ref: {"imagenes": [], "km": None,
+                                                                 "tipo_pieza_id": None})
+    with pytest.raises(service.ChatsError, match="no tiene fotos"):
+        service.fotos_erp("1", tmp_path / "otra")
 
 
 def test_sin_credenciales(monkeypatch, tmp_path):

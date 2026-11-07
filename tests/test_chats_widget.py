@@ -352,3 +352,29 @@ def test_telefono_en_formato_de_vo():
     c = Conversacion("respondio", "1", "Ana", referencia="ana@x.com")
     assert w.telefono_de(c) == "" and w.telefono_de(None) == ""
 
+
+
+def test_ecooparts_fotos_del_erp_se_adjuntan(qapp, tmp_path, monkeypatch):
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    anuncio = _c("ecooparts", "9", 5, ENTRANTE, "Marc")
+    anuncio.referencia = "1044107 - Modulo electronico OPEL"
+    pedido = _c("ecooparts", "8", 1, ENTRANTE, "Luis")
+    pedido.referencia = "EP11965062659"
+    cache.poner_conversaciones([anuncio, pedido])
+    p = w.ChatsWidget(cache=cache, auto=False, ajustes=_ajustes(
+        tmp_path, orden=w.ORDEN_PENDIENTES, equipo=w.EQUIPO_TODOS))
+    llamadas = []
+    monkeypatch.setattr(w, "run_in_thread", lambda f, *a, **k: llamadas.append((f.__name__, a, k)))
+    p.tabla.selectRow(0)                                             # el anuncio (más nuevo)
+    assert p._conv_actual().id_externo == "9"
+    assert not p.btn_fotos_erp.isHidden() and p.btn_fotos_erp.isEnabled()
+    assert not p.btn_adjuntar.isHidden() and p.btn_adjuntar.isEnabled()
+    p.adjuntar_fotos_erp()
+    nombre, args, kwargs = llamadas[-1]
+    assert nombre == "fotos_erp" and args == ("1044107",)
+    fotos = [str(tmp_path / f"1044107_{i}.jpg") for i in (1, 2, 3)]
+    kwargs["on_ok"](fotos)
+    assert p.adjuntos["ecooparts:9"] == fotos and "3 archivo(s)" in p.lbl_adjuntos.text()
+    p.tabla.selectRow(1)                                             # «EP…» = pedido
+    assert p.btn_fotos_erp.isHidden()
+    p.close()
