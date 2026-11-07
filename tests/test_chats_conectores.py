@@ -136,7 +136,7 @@ def test_ebay_responder_con_imagenes_sube_a_eps_y_las_adjunta(tmp_path):
     assert m.adjuntos[0].url.startswith("https://i.ebayimg.com/") and m.adjuntos[0].local == str(foto)
 
 
-def test_ebay_solo_imagen_sin_texto_una_sola_llamada(tmp_path):
+def test_ebay_solo_imagen_lleva_el_texto_minimo(tmp_path):
     foto = tmp_path / "a.jpg"
     foto.write_bytes(b"x")
     conv = Conversacion("ebay", "a|1", "a", extra={"anuncio": "1", "responder_a": "E"})
@@ -154,8 +154,9 @@ def test_ebay_solo_imagen_sin_texto_una_sola_llamada(tmp_path):
         m = _con().responder(cli, conv, "", [foto])
         with pytest.raises(ValueError, match="vacío"):
             _con().responder(cli, conv, "  ", [])
-    assert len(rtq) == 1 and "<Body></Body>" in rtq[0] and "<MessageMedia>" in rtq[0]
-    assert m.texto == "" and len(m.adjuntos) == 1
+    # eBay rechaza el cuerpo vacío («El mensaje no tiene texto»): va «📷», una sola llamada.
+    assert len(rtq) == 1 and "<Body>📷</Body>" in rtq[0] and "<MessageMedia>" in rtq[0]
+    assert m.texto == "📷" and len(m.adjuntos) == 1
 
 
 def test_ebay_imagenes_se_validan_antes_de_enviar(tmp_path):
