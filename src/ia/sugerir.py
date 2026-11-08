@@ -4,7 +4,9 @@
 2. Se buscan respuestas reales del equipo a casos parecidos (``buscar``) y van como
    ejemplos.
 3. Datos del ERP: la pieza del anuncio (si la plataforma da su ID) y las piezas
-   ALMACENADAS con las referencias OEM que escribe el cliente. Sin ubicaciones.
+   ALMACENADAS con las referencias OEM que escribe el cliente, con el precio para
+   ESTE cliente (``precios``: depende de la plataforma y de si es profesional o
+   particular). Sin ubicaciones.
 4. La conversación va ANONIMIZADA (como los ejemplos): a la API no le llegan
    nombres, teléfonos ni direcciones. El nombre del cliente se vuelve a poner aquí.
 5. La API devuelve JSON: el texto, si lo tiene que llevar una persona y por qué.
@@ -30,7 +32,7 @@ from typing import Any, Callable
 import httpx
 
 from src.chats.modelo import ENTRANTE, SALIENTE, Conversacion, Mensaje
-from src.ia import agente_config, almacen as alm_mod, buscar, ejemplos
+from src.ia import agente_config, almacen as alm_mod, buscar, ejemplos, precios
 from src.ia.anonimizar import CLIENTE, anonimizar
 
 BETAS = ["server-side-fallback-2026-07-01"]
@@ -134,11 +136,18 @@ def referencias_oem(textos: list[str]) -> list[str]:
 
 
 def contexto_erp(conv: Conversacion, textos_cliente: list[str]) -> str:
-    """Lo que dice el ERP de la pieza del anuncio y de las referencias del cliente.
-    Si el ERP falla, se dice: el asistente contestará que lo comprueba."""
+    """Lo que dice el ERP de la pieza del anuncio y de las referencias del cliente, y
+    el precio que se le puede dar a ESTE cliente (``precios``). Sin ubicaciones. Si
+    el ERP falla, se dice: el asistente contestará que lo comprueba."""
     import src.crm.vo_client as vc
     import src.marketplaces.erp.client as erp
+    tipo = precios.tipo_cliente(conv)
     lineas = []
+
+    def con_precio(precio_venta) -> str:
+        precio = precios.precio_para(precio_venta, tipo)
+        return f"; precio para este cliente: {precio}" if precio else ""
+
     try:
         with httpx.Client(timeout=30.0) as cli:
             sesion = vc.SesionVO()
@@ -150,28 +159,35 @@ def contexto_erp(conv: Conversacion, textos_cliente: list[str]) -> str:
                     estado = erp.NOMBRES_ESTADO.get(ficha.get("estado_id"), "desconocido")
                     refs = " / ".join(str(x) for x in (ficha.get("referencia"), ficha.get("referencia2"),
                                                        ficha.get("referencia3")) if x)
-                    precio = ficha.get("pvp") or ficha.get("precio_venta")
                     vehiculo = " ".join(str(x) for x in (v.get("marca_string"), v.get("modelo_string"),
                                                          v.get("version")) if x)
                     lineas.append(f"Pieza del anuncio (ID {id_pieza}): {ficha.get('nombre') or '—'}; "
                                   f"estado {estado.upper()}"
-                                  + (f"; precio publicado {precio} €" if precio else "")
                                   + (f"; referencias {refs}" if refs else "")
                                   + (f"; vehículo {vehiculo}" if vehiculo else "")
-                                  + (f"; {v.get('km')} km" if v.get("km") else "") + ".")
+                                  + (f"; {v.get('km')} km" if v.get("km") else "")
+                                  + con_precio(ficha.get("precio_venta")) + ".")
                 else:
                     lineas.append(f"La pieza del anuncio (ID {id_pieza}) no está en el ERP.")
             for ref in referencias_oem(textos_cliente):
                 piezas = erp.alternativas_almacenadas(sesion, cli, ref)
                 if piezas:
-                    ids = ", ".join(p.id_referencia_plataforma for p in piezas[:5])
-                    precio = next((p.precio_venta for p in piezas if p.precio_venta), "")
+                    detalle = ", ".join(f"ID {p.id_referencia_plataforma}{con_precio(p.precio_venta)}"
+                                        for p in piezas[:5])
                     lineas.append(f"Referencia {ref}: {len(piezas)} pieza(s) ALMACENADA(S) en el ERP "
-                                  f"(ID {ids})" + (f"; precio {precio} €" if precio else "") + ".")
+                                  f"({detalle}).")
                 else:
                     lineas.append(f"Referencia {ref}: ninguna pieza ALMACENADA en el ERP.")
     except Exception as e:  # noqa: BLE001 — sin ERP también se puede redactar
         lineas.append(f"No se ha podido consultar el ERP ({type(e).__name__}): no confirmes stock.")
+    if tipo == precios.DESCONOCIDO:
+        lineas.append("No sabemos si el cliente es profesional o particular: si pide precio, "
+                      "pregúntaselo y no des ningún precio todavía.")
+    elif tipo is None:
+        lineas.append("En esta plataforma el precio es el del anuncio: no des ningún precio.")
+    else:
+        lineas.append(f"Cliente {tipo}: si pide precio, da solo el «precio para este cliente» "
+                      "tal como viene (con el IVA como esté indicado).")
     return "\n".join(lineas)
 
 

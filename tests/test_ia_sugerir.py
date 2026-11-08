@@ -262,3 +262,54 @@ def test_boton_sugerir_solo_con_asistente_activo_y_rellena_la_caja(qapp, tmp_pat
     k["on_ok"](sug)
     assert p.respuesta.toPlainText() == "Hola Pierre" and "persona" in p.info.texto()
     p.close()
+
+
+def _erp_falso(monkeypatch, precio_ficha="200", precio_alt="199"):
+    import src.crm.vo_client as vc
+    import src.marketplaces.erp.client as erp
+    monkeypatch.setattr(vc, "SesionVO", lambda: object())
+    monkeypatch.setattr(erp, "pieza_completa", lambda s, c, i: {
+        "nombre": "CULATA", "estado_id": 4, "pvp": "242", "precio_venta": precio_ficha,
+        "ubicacion_string": "P3-E2", "referencia": "03L198119",
+        "vehiculo": {"marca_string": "VW", "modelo_string": "Golf", "km": 87000}})
+    pieza = erp.PiezaErp(id=1, id_referencia_plataforma="1610102", estado_id=4,
+                         referencia="03L198119", nombre="CULATA", precio_venta=precio_alt,
+                         ubicacion="P1-E1")
+    monkeypatch.setattr(erp, "alternativas_almacenadas", lambda s, c, r: [pieza])
+
+
+def test_contexto_erp_en_marketplace_sin_precios_ni_ubicaciones(monkeypatch):
+    """En Opisto el precio es el del anuncio (usuario 08/11/2026): ni precio ni ubicación."""
+    _erp_falso(monkeypatch)
+    texto = sugerir.contexto_erp(_conv(), ["¿Tenéis la 03L198119?"])
+    assert "ALMACENADA" in texto and "1610102" in texto and "VW Golf" in texto
+    assert "precio es el del anuncio" in texto
+    for dato in ("€", "242", "200", "199", "P3-E2", "P1-E1"):
+        assert dato not in texto
+
+
+def test_precio_segun_cliente_whatsapp_y_recambiofacil(monkeypatch):
+    from src.ia import precios
+    _erp_falso(monkeypatch, precio_alt="100")
+    wa = Conversacion("respondio", "1", "Ana", referencia="+34600000000")
+    texto = sugerir.contexto_erp(wa, ["¿Precio de la 03L198119?"])
+    assert "€" not in texto and "pregúntaselo" in texto                 # sin NombreEmpresa
+    wa.extra["empresa"] = "Particular"
+    assert "precio para este cliente: 145,20 € IVA incluido" in         sugerir.contexto_erp(wa, ["03L198119"])                          # 100 × 1,20 × 1,21
+    wa.extra["empresa"] = "Talleres Pepe SL"
+    assert "precio para este cliente: 105,00 € + IVA" in sugerir.contexto_erp(wa, ["03L198119"])
+    rf = Conversacion("recambiofacil", "2", "Taller")
+    assert precios.tipo_cliente(rf) == precios.PROFESIONAL
+    assert precios.precio_para("1234.5", precios.PARTICULAR) == "1.792,49 € IVA incluido"
+    assert precios.precio_para("", precios.PROFESIONAL) is None
+    assert precios.precio_para("10", precios.DESCONOCIDO) is None
+
+
+def test_respondio_lee_nombre_empresa_del_contacto():
+    from src.chats import respondio
+    c = {"custom_fields": [{"name": "cif", "value": "B1"},
+                           {"name": "nombre_empresa", "value": " Particular "}]}
+    assert respondio.campo_contacto(c, respondio.CAMPO_EMPRESA) == "Particular"
+    assert respondio.campo_contacto({"custom_fields": [{"name": "nombre_empresa",
+                                                        "value": None}]}, "nombre_empresa") == ""
+    assert respondio.campo_contacto({}, "nombre_empresa") == ""
