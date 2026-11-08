@@ -7,19 +7,29 @@ colors Recomotor", 03/11/2026): barra lateral verde, botón principal verde,
 buscar/enlaces en azul, estados con punto de color y pastillas suaves. El
 diseño solo trae modo claro; el oscuro es una adaptación propia.
 
+La letra es Inter, como en el diseño. Va dentro de la app (``assets/fonts``,
+licencia OFL) porque en los PCs de la oficina no está instalada y sin ella
+Qt cae a Segoe UI, más pequeña y fina.
+
 Los widgets no escriben colores a mano: usan ``objectName``/propiedades que
 la hoja de estilos ya conoce, o ``color(token)`` para pintar celdas e iconos.
 """
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QPalette
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QPalette
 from PySide6.QtWidgets import QApplication
 
 from vo_tools import APP_NOMBRE
 
 MODOS = ("sistema", "claro", "oscuro")
+
+FUENTE = "Inter"
+TAM_BASE = 10.5  # pt; el diseño usa una letra más grande que la de Windows
 
 _CLARO: dict[str, str] = {
     "fondo": "#ffffff",
@@ -93,6 +103,23 @@ _OSCURO: dict[str, str] = {
 
 _activa: dict[str, str] = dict(_CLARO)
 _modo_efectivo = "claro"
+_fuentes_cargadas = False
+
+
+def _carpeta_fuentes() -> Path:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[2]))
+    return base / "assets" / "fonts"
+
+
+def cargar_fuentes() -> bool:
+    """Registra en Qt las Inter de ``assets/fonts`` (una sola vez). Devuelve
+    si la familia queda disponible; si falta, la hoja cae a Segoe UI."""
+    global _fuentes_cargadas
+    if not _fuentes_cargadas:
+        _fuentes_cargadas = True
+        for ttf in sorted(_carpeta_fuentes().glob("*.ttf")):
+            QFontDatabase.addApplicationFont(str(ttf))
+    return FUENTE in QFontDatabase.families()
 
 
 def _ajustes() -> QSettings:
@@ -133,29 +160,30 @@ QFrame#InfoBar[tono="{t}"] {{ background: {p[t + '_fondo']}; border-left-color: 
 """
         for t in ("ok", "aviso", "error", "info", "neutro"))
     return f"""
-QWidget {{ color: {p['texto']}; font-family: "Inter", "Segoe UI Variable Text", "Segoe UI"; font-size: 10pt; }}
+QWidget {{ color: {p['texto']}; font-family: "{FUENTE}", "Segoe UI Variable Text", "Segoe UI"; font-size: {TAM_BASE}pt; }}
 QMainWindow, QWidget#Fondo {{ background: {p['fondo']}; }}
 QToolTip {{ background: {p['superficie']}; color: {p['texto']}; border: 1px solid {p['borde']}; padding: 4px; }}
 
 /* --- Barra lateral verde ------------------------------------------------ */
 QWidget#Lateral {{ background: {p['lateral']}; }}
 QWidget#Lateral QLabel {{ color: {p['lateral_texto']}; background: transparent; }}
-QLabel#TituloApp {{ font-size: 15pt; font-weight: 700; }}
+QLabel#TituloApp {{ font-size: 16pt; font-weight: 700; }}
 QFrame#Perfil {{ background: transparent; border-radius: 10px; }}
 QFrame#Perfil:hover {{ background: {p['lateral_hover']}; }}
 QWidget#Lateral QLabel#Avatar {{ background: {p['avatar']}; color: {p['avatar_texto']}; border-radius: 20px;
                                  font-size: 14pt; font-weight: 700; }}
-QLabel#UsuarioNombre {{ font-weight: 600; }}
+QLabel#UsuarioNombre {{ font-size: 11pt; font-weight: 600; }}
 QWidget#Lateral QLabel#UsuarioRol, QWidget#Lateral QLabel#Version,
-QWidget#Lateral QLabel#TextoLateral {{ color: {p['lateral_suave']}; font-size: 9pt; }}
+QWidget#Lateral QLabel#TextoLateral {{ color: {p['lateral_suave']}; font-size: 9.5pt; }}
 QPushButton#Plegar {{ background: {p['superficie']}; border: 1px solid {p['borde_fuerte']};
                      border-radius: 13px; padding: 0; min-width: 26px; max-width: 26px;
                      min-height: 26px; max-height: 26px; }}
 QPushButton#Plegar:hover {{ background: {p['superficie_alt']}; }}
 
 QListWidget#Menu {{ background: transparent; border: none; outline: none; color: {p['lateral_texto']}; }}
-QListWidget#Menu::item {{ padding: 9px 10px; border-radius: 8px; margin: 2px 0; color: {p['lateral_texto']}; }}
-QListWidget#Menu::item:disabled {{ color: {p['lateral_suave']}; padding: 12px 10px 2px 10px; }}
+QListWidget#Menu {{ font-size: 11pt; font-weight: 500; }}
+QListWidget#Menu::item {{ padding: 11px 12px; border-radius: 8px; margin: 2px 0; color: {p['lateral_texto']}; }}
+QListWidget#Menu::item:disabled {{ color: {p['lateral_suave']}; padding: 14px 12px 4px 12px; }}
 QListWidget#Menu::item:hover {{ background: {p['lateral_hover']}; }}
 QListWidget#Menu::item:selected {{ background: {p['lateral_activo']}; color: {p['lateral_texto']}; }}
 
@@ -168,21 +196,21 @@ QMenu::indicator {{ width: 14px; height: 14px; left: 8px; }}
 QMenu::separator {{ height: 1px; background: {p['borde']}; margin: 6px 4px; }}
 
 /* --- Cabecera de módulo -------------------------------------------------- */
-QLabel#TituloModulo {{ font-size: 22pt; font-weight: 700; }}
+QLabel#TituloModulo {{ font-size: 24pt; font-weight: 700; }}
 QLabel#Subtitulo, QLabel#TextoSuave {{ color: {p['texto_suave']}; }}
-QLabel#Etiqueta {{ color: {p['texto_suave']}; font-size: 9pt; font-weight: 600; }}
+QLabel#Etiqueta {{ color: {p['texto_suave']}; font-size: 9.5pt; font-weight: 500; }}
 QLabel#Pie {{ color: {p['texto_suave']}; }}
 QFrame#Divisor {{ background: {p['borde']}; border: none; max-height: 1px; min-height: 1px; }}
 
 /* --- Tarjetas ------------------------------------------------------------ */
 QFrame#Card, QFrame#StatCard {{ background: {p['superficie']}; border: 1px solid {p['borde']}; border-radius: 10px; }}
 QFrame#Card:hover {{ border-color: {p['primario']}; }}
-QLabel#CardTitulo {{ font-size: 11pt; font-weight: 600; color: {p['destacado']}; }}
+QLabel#CardTitulo {{ font-size: 12pt; font-weight: 600; color: {p['destacado']}; }}
 QLabel#StatValor {{ font-size: 22pt; font-weight: 700; }}
 
 /* --- Botones ------------------------------------------------------------- */
 QPushButton {{ background: {p['superficie']}; color: {p['primario']}; border: 1px solid {p['primario']};
-              border-radius: 6px; padding: 8px 16px; font-weight: 600; }}
+              border-radius: 8px; padding: 10px 16px; font-weight: 600; }}
 QPushButton:hover {{ background: {p['seleccion']}; }}
 QPushButton:disabled {{ color: {p['texto_suave']}; border-color: {p['borde_fuerte']}; background: {p['superficie']}; }}
 QPushButton[variante="primario"] {{ background: {p['primario']}; color: {p['primario_texto']}; border-color: {p['primario']}; }}
@@ -193,7 +221,7 @@ QPushButton[variante="acento"]:hover {{ background: {p['acento_hover']}; border-
 QPushButton[variante="peligro"] {{ color: {p['error']}; border-color: {p['error']}; }}
 
 /* --- Pastillas y avisos -------------------------------------------------- */
-QLabel#Badge {{ border-radius: 10px; padding: 2px 10px; font-size: 9pt; font-weight: 600;
+QLabel#Badge {{ border-radius: 11px; padding: 3px 10px; font-size: 9.5pt; font-weight: 500;
                background: {p['neutro_fondo']}; color: {p['neutro']}; }}
 QFrame#InfoBar {{ border: none; border-left: 4px solid {p['info']}; border-radius: 6px; background: {p['info_fondo']}; }}
 {tonos}
@@ -204,10 +232,10 @@ QLabel#EstadoIcono[tono="error"] {{ color: {p['error']}; }}
 QTableWidget {{ background: {p['superficie']}; border: 1px solid {p['borde']}; border-radius: 10px;
                gridline-color: transparent; selection-background-color: {p['seleccion']};
                selection-color: {p['texto']}; outline: none; }}
-QTableWidget::item {{ border-bottom: 1px solid {p['borde']}; padding: 0 10px; }}
+QTableWidget::item {{ border-bottom: 1px solid {p['borde']}; padding: 0 12px; }}
 QHeaderView {{ background: transparent; }}
 QHeaderView::section {{ background: {p['superficie_alt']}; color: {p['texto']}; border: none;
-                       border-bottom: 1px solid {p['borde']}; padding: 10px; font-size: 9pt; font-weight: 600; }}
+                       border-bottom: 1px solid {p['borde']}; padding: 12px; font-size: 9.5pt; font-weight: 500; }}
 QHeaderView::section:first {{ border-top-left-radius: 10px; }}
 QHeaderView::section:last {{ border-top-right-radius: 10px; }}
 
@@ -215,8 +243,8 @@ QHeaderView::section:last {{ border-top-right-radius: 10px; }}
 QTabWidget::pane {{ border: none; border-top: 1px solid {p['borde']}; padding-top: 14px; }}
 QTabWidget::tab-bar {{ left: 0; }}
 QTabBar {{ background: transparent; qproperty-drawBase: 0; }}
-QTabBar::tab {{ background: transparent; color: {p['texto_suave']}; padding: 8px 2px; margin-right: 26px;
-               border: none; border-bottom: 2px solid transparent; font-weight: 600; }}
+QTabBar::tab {{ background: transparent; color: {p['texto_suave']}; padding: 10px 2px; margin-right: 30px;
+               border: none; border-bottom: 2px solid transparent; font-size: 11pt; font-weight: 500; }}
 QTabBar::tab:hover {{ color: {p['texto']}; }}
 QTabBar::tab:selected {{ color: {p['destacado']}; border-bottom-color: {p['destacado']}; }}
 
@@ -225,8 +253,8 @@ QCheckBox {{ spacing: 8px; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border: 1px solid {p['borde_fuerte']}; border-radius: 4px;
                        background: {p['superficie']}; }}
 QCheckBox::indicator:checked {{ background: {p['primario']}; border-color: {p['primario']}; }}
-QComboBox, QLineEdit, QPlainTextEdit {{ background: {p['superficie']}; border: 1px solid {p['borde_fuerte']}; border-radius: 6px;
-                       padding: 7px 10px; }}
+QComboBox, QLineEdit, QPlainTextEdit {{ background: {p['superficie']}; border: 1px solid {p['borde_fuerte']}; border-radius: 8px;
+                       padding: 9px 12px; }}
 QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {p['primario']}; }}
 QProgressBar {{ border: none; background: {p['borde']}; border-radius: 2px; max-height: 4px; }}
 QProgressBar::chunk {{ background: {p['primario']}; border-radius: 2px; }}
@@ -261,6 +289,9 @@ def aplicar_tema(app: QApplication, modo: str = "sistema") -> str:
     _activa.clear()
     _activa.update(_OSCURO if oscuro else _CLARO)
     app.setStyle("Fusion")
+    if cargar_fuentes():
+        # Para lo que no pasa por la hoja de estilos (delegados, QPainter).
+        app.setFont(QFont(FUENTE, TAM_BASE))
     app.setPalette(_qpalette(_activa))
     app.setStyleSheet(_hoja_estilos(_activa))
     return _modo_efectivo

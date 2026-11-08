@@ -195,7 +195,7 @@ class DataTable(QTableWidget):
     columna ``columna_destacada`` (el identificador) va en verde y negrita.
     """
 
-    ALTO_FILA = 52
+    ALTO_FILA = 60
 
     def __init__(self, columnas: Sequence[str], columna_tono: int | None = None,
                  columna_destacada: int | None = None,
@@ -370,7 +370,10 @@ def cabecera_modulo(titulo: str, subtitulo: str,
     textos.setSpacing(2)
     if titulo:  # dentro de una pestaña el título lo pone el contenedor
         textos.addWidget(QLabel(titulo, objectName="TituloModulo"))
-    textos.addWidget(QLabel(subtitulo, objectName="Subtitulo"))
+    sub = QLabel(subtitulo, objectName="Subtitulo")
+    # Que baje de línea en vez de forzar una ventana más ancha que la pantalla.
+    sub.setWordWrap(True)
+    textos.addWidget(sub)
     fila.addLayout(textos, 1)
     for accion in acciones:
         fila.addWidget(accion, alignment=Qt.AlignmentFlag.AlignTop)

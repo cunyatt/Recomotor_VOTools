@@ -13,6 +13,8 @@ icono = raiz / "assets" / "votools.ico"
 paquete = raiz / "assets" / "credenciales.bin"
 
 datas = [(str(icono), "assets")]
+# Letra Inter del diseño Recomotor (ui/theme.py la carga desde assets/fonts).
+datas += [(str(f), "assets/fonts") for f in sorted((raiz / "assets" / "fonts").iterdir())]
 if paquete.is_file():
     datas.append((str(paquete), "assets"))
 else:
