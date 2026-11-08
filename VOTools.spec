@@ -22,6 +22,8 @@ else:
 
 # Los módulos de la app se importan al abrirlos (modules.py): se incluyen todos.
 hiddenimports = collect_submodules("vo_tools") + collect_submodules("src")
+# El asistente de Chats importa el SDK de Claude solo al pedir un borrador.
+hiddenimports += collect_submodules("anthropic")
 
 # curl_cffi (Ecooparts/Cloudflare) lleva una DLL de libcurl y certificados propios.
 datas_curl, binarios_curl, imports_curl = collect_all("curl_cffi")

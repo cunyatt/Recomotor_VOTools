@@ -4,3 +4,5 @@ PySide6>=6.8
 cryptography>=42
 # Ecooparts va detrás de Cloudflare: sin curl_cffi el cliente cae a httpx y falla.
 curl_cffi>=0.16
+# Asistente de respuestas de Chats (API de Claude).
+anthropic>=2.6,<3

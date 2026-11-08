@@ -24,8 +24,10 @@ from src.lib.credencials import appdata_dir
 CARPETA = "datos_ia"
 # Con esta variable no se registra ni se sube nada: pruebas y «--comprobar».
 SIN_DATOS = "VOTOOLS_SIN_DATOS_IA"
-EJEMPLOS, USO = "ejemplos", "uso"
-TIPOS = (EJEMPLOS, USO)
+EJEMPLOS, USO, SUGERENCIAS = "ejemplos", "uso", "sugerencias"
+TIPOS = (EJEMPLOS, USO, SUGERENCIAS)
+# Copia de lo que han subido los demás PCs (para el asistente): raiz/drive/<tipo>/.
+REMOTOS = "drive"
 DIAS_LOCAL = 30
 _CERROJO = threading.Lock()
 
@@ -97,6 +99,18 @@ class Almacen:
     def leer(self, tipo: str) -> list[dict[str, Any]]:
         salida = []
         for ruta in self.ficheros(tipo):
+            for linea in ruta.read_text(encoding="utf-8").splitlines():
+                try:
+                    salida.append(json.loads(linea))
+                except ValueError:
+                    continue
+        return salida
+
+    def leer_remotos(self, tipo: str) -> list[dict[str, Any]]:
+        """Lo de los demás PCs que ha bajado la sincronización."""
+        salida = []
+        carpeta = self.raiz / REMOTOS / tipo
+        for ruta in sorted(carpeta.glob("*.jsonl")) if carpeta.is_dir() else []:
             for linea in ruta.read_text(encoding="utf-8").splitlines():
                 try:
                     salida.append(json.loads(linea))

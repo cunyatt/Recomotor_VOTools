@@ -133,7 +133,8 @@ def main(argv: list[str] | None = None) -> int:
     return codigo
 
 
-DEPENDENCIAS_OBLIGATORIAS = ("curl_cffi.requests", "httpx", "bs4", "cryptography")
+DEPENDENCIAS_OBLIGATORIAS = ("curl_cffi.requests", "httpx", "bs4", "cryptography",
+                             "anthropic")
 
 
 def dependencias_que_faltan() -> list[str]:
