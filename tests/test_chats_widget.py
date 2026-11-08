@@ -449,3 +449,21 @@ def test_presupuestos_ebay_solo_factura_por_correo(qapp):
     w.clave_conv = "respondio:1"
     w._botones()
     assert w.btn_correo.isHidden() and not w.btn_factura.isHidden()
+
+
+def test_opisto_id_de_la_pieza_se_copia_y_abre_el_erp(pantalla, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from vo_tools.chats import widget as wmod
+    abiertas = []
+    monkeypatch.setattr(wmod.webbrowser, "open", abiertas.append)
+    conv = Conversacion("opisto", "45796772", "Jean Dupont", referencia="ID 560557 · Cardán",
+                        extra={"galaxy_id": "560557"})
+    assert wmod.id_pieza_de(conv) == "560557"
+    assert wmod.id_pieza_de(Conversacion("ebay", "a|1", "a")) == ""
+    w = pantalla
+    monkeypatch.setattr(w, "_conv_actual", lambda: conv)
+    w._pintar_cabecera(conv)
+    assert "<a href='erp:'>ID 560557</a>" in w.detalle.text()
+    w._enlace_cabecera("erp:")
+    assert QApplication.clipboard().text() == "560557"
+    assert abiertas == [wmod.URL_ERP_PIEZAS]

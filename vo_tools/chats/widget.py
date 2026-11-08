@@ -162,6 +162,17 @@ ANCHO_MINIATURA = 220
 # /presupuestos/1 y su buscador NO lee la dirección (``?search=`` no hace nada), así
 # que se abre la lista y el teléfono va al portapapeles para pegarlo en el buscador.
 URL_VO_PRESUPUESTOS = "https://ventaonline.recomotor.com/presupuestos/1"
+# ERP (08/11/2026): la ficha de una pieza se abre en una ventana dentro de la lista y
+# la dirección no cambia (siempre /piezas/1), así que no hay enlace directo: se copia
+# el ID (``id_referencia_plataforma``) y se abre la lista para pegarlo en «#ID».
+URL_ERP_PIEZAS = "https://erp.recomotor.com/piezas/1"
+
+
+def id_pieza_de(conv: Conversacion | None) -> str:
+    """ID de la pieza en el ERP: Opisto lo da como ``GalaxyId`` (comprobado con el ERP)."""
+    if conv and conv.plataforma == "opisto":
+        return str(conv.extra.get("galaxy_id") or "")
+    return ""
 
 
 def telefono_de(conv: Conversacion | None) -> str:
@@ -679,6 +690,9 @@ class ChatsWidget(QWidget):
             nombre = f"<a href='vo:'>{nombre}</a>"
         self.titulo.setText(f"{nombre} · {nombre_plataforma(conv.plataforma)}")
         partes = []
+        id_pieza = id_pieza_de(conv)
+        if id_pieza:
+            partes.append(f"<a href='erp:'>ID {html.escape(id_pieza)}</a>")
         if conv.referencia:
             ref = html.escape(conv.referencia)
             partes.append(f"<a href='tel:'>{ref}</a>" if telefono else ref)
@@ -695,6 +709,10 @@ class ChatsWidget(QWidget):
         if enlace.startswith("tel:") and telefono:
             QApplication.clipboard().setText(telefono)
             self.info.mostrar(f"Teléfono {telefono} copiado.", "ok")
+        elif enlace.startswith("erp:") and id_pieza_de(conv):
+            QApplication.clipboard().setText(id_pieza_de(conv))
+            webbrowser.open(URL_ERP_PIEZAS)
+            self.info.mostrar(f"ID {id_pieza_de(conv)} copiado: pégalo en «#ID» del ERP.", "ok")
         elif enlace.startswith("vo:"):
             # Pestaña «Presupuestos»: los del cliente en VO, con sus acciones.
             busqueda = busqueda_vo(conv)
