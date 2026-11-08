@@ -4,9 +4,10 @@ mensajes de antes como contexto. Formato propio y neutro (una línea JSON):
 
     {"version": 1, "id": "respondio:123:m9", "plataforma": "respondio",
      "idioma_cliente": "FR", "fecha": "2026-11-08T10:00:00+00:00",
-     "origen": "votools" | "plataforma",
+     "origen": "votools" | "plataforma" | "agente_ia",
      "contexto": {"id_pieza": "1610101", "referencia": "Culasse 1.6 HDi"},
-     "conversacion": [{"rol": "cliente" | "nosotros", "texto": "…",
+     "conversacion": [{"rol": "cliente" | "nosotros" | "agente_ia" | "automatico",
+                       "texto": "…",
                        "texto_original": "…"}],
      "respuesta": {"texto": "…", "texto_enviado": "…"}}
 
@@ -14,8 +15,11 @@ mensajes de antes como contexto. Formato propio y neutro (una línea JSON):
 otro idioma; lo que escribimos nosotros antes de traducirlo). ``texto_original`` /
 ``texto_enviado`` solo salen si son distintos. Todo pasa por ``anonimizar`` antes.
 
-Los comentarios internos, los mensajes del bot de respond.io («🤖: …»), los vacíos
-(solo un adjunto) y las respuestas sin ningún mensaje del cliente delante no son
+Las respuestas de los agentes IA de respond.io también se guardan, marcadas con
+``origen: "agente_ia"`` (usuario 08/11/2026): sirven para revisar cómo contestan,
+pero el asistente de VOTools solo imita las de personas. Los comentarios internos,
+las automatizaciones y difusiones (plantillas), los mensajes del bot («🤖: …»), los
+vacíos (solo un adjunto) y las respuestas sin mensaje del cliente delante no son
 ejemplos.
 """
 
@@ -54,8 +58,19 @@ def _es_bot(m: Mensaje) -> bool:
 
 # Autores que pone el conector de respond.io a lo que no escribe una persona del equipo
 # (``respondio._ORIGEN``): los agentes IA del propio respond.io, las automatizaciones
-# y las difusiones. Valen como contexto, pero no como «respuesta del equipo».
-AUTORES_AUTOMATICOS = ("Agente IA", "Automatización", "Difusión")
+# y las difusiones.
+AGENTE_IA = "Agente IA"
+PLANTILLAS = ("Automatización", "Difusión")          # textos fijos: nunca son ejemplo
+AUTORES_AUTOMATICOS = (AGENTE_IA, *PLANTILLAS)
+ORIGEN_AGENTE_IA = "agente_ia"
+
+
+def _rol(m: Mensaje) -> str:
+    if m.direccion == ENTRANTE:
+        return "cliente"
+    if m.autor == AGENTE_IA:
+        return ORIGEN_AGENTE_IA
+    return "automatico" if m.autor in PLANTILLAS else "nosotros"
 
 
 def es_automatico(m: Mensaje) -> bool:
@@ -86,15 +101,14 @@ def construir(conv: Conversacion, mensajes: list[Mensaje],
     for i, m in enumerate(hablados):
         respuesta = _en_castellano(m)
         if (m.direccion != SALIENTE or not respuesta or m.id_externo.startswith("local-")
-                or es_automatico(m)):
+                or m.autor in PLANTILLAS):
             continue                   # «local-»: provisional hasta releer el hilo
         antes = [x for x in hablados[max(0, i - MAX_CONTEXTO):i] if _en_castellano(x)]
         if not antes or antes[-1].direccion != ENTRANTE:
             continue                   # sin pregunta del cliente justo antes
         conversacion = []
         for x in antes:
-            fila = {"rol": "cliente" if x.direccion == ENTRANTE else "nosotros",
-                    "texto": limpio(_en_castellano(x))}
+            fila = {"rol": _rol(x), "texto": limpio(_en_castellano(x))}
             if x.traduccion and x.texto.strip() and x.texto.strip() != x.traduccion.strip():
                 fila["texto_original"] = limpio(x.texto)
             conversacion.append(fila)
@@ -107,7 +121,8 @@ def construir(conv: Conversacion, mensajes: list[Mensaje],
             "plataforma": conv.plataforma,
             "idioma_cliente": idioma or "ES",
             "fecha": m.fecha.isoformat(),
-            "origen": "votools" if m.autor in ("VOTools", "API") else "plataforma",
+            "origen": (ORIGEN_AGENTE_IA if m.autor == AGENTE_IA
+                       else "votools" if m.autor in ("VOTools", "API") else "plataforma"),
             "contexto": contexto,
             "conversacion": conversacion,
             "respuesta": resp,

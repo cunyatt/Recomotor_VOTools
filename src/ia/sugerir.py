@@ -210,6 +210,10 @@ def contexto_erp(conv: Conversacion, textos_cliente: list[str]) -> str:
     return "\n".join(lineas)
 
 
+_QUIEN = {"cliente": "Cliente", "agente_ia": "Agente IA de respond.io",
+          "automatico": "Mensaje automático", "nosotros": "Nosotros"}
+
+
 def prompt(instrucciones: str, parecidos: list[dict[str, Any]], erp_texto: str,
            conv: Conversacion, lineas: list[str], idioma: str) -> tuple[str, str]:
     """(sistema, mensaje del usuario)."""
@@ -217,7 +221,7 @@ def prompt(instrucciones: str, parecidos: list[dict[str, Any]], erp_texto: str,
     if parecidos:
         trozos.append("## Respuestas reales del equipo a casos parecidos\n")
         for e in parecidos:
-            caso = "\n".join(f"{'Cliente' if f['rol'] == 'cliente' else 'Nosotros'}: {f['texto']}"
+            caso = "\n".join(f"{_QUIEN.get(f['rol'], 'Nosotros')}: {f['texto']}"
                              for f in e.get("conversacion") or [])
             plataforma = NOMBRES_PLATAFORMA.get(e.get("plataforma"), e.get("plataforma"))
             trozos.append(f'<ejemplo plataforma="{plataforma}">\n'
@@ -299,7 +303,10 @@ def sugerir(conv: Conversacion, mensajes: list[Mensaje], *, cliente=None,
     if not lineas:
         raise SugerirError("No hay mensajes del cliente que contestar.")
     idioma = next((m.idioma for m in reversed(mensajes) if m.direccion == ENTRANTE and m.idioma), "")
-    parecidos = buscar.semblantes(consulta, buscar.todos_los_ejemplos(alm), conv.plataforma,
+    # Solo respuestas de personas: las de los agentes IA de respond.io no se imitan.
+    de_personas = [e for e in buscar.todos_los_ejemplos(alm)
+                   if e.get("origen") != ejemplos.ORIGEN_AGENTE_IA]
+    parecidos = buscar.semblantes(consulta, de_personas, conv.plataforma,
                                   MAX_EJEMPLOS, excluir=f"{conv.clave}:")
     erp_texto = (erp or contexto_erp)(conv, originales)
     sistema, usuario = prompt(agente_config.instrucciones(alm), parecidos, erp_texto, conv,

@@ -328,10 +328,27 @@ def test_agentes_ia_de_respondio_contexto_si_ejemplo_no():
                 _m(4, COMENTARIO, "IA · Recepción · Particular · Marta López · 08025 · Ficha OK · "
                    "Motivo RECAMBIOS", 3, autor="Agente IA"),
                 _m(5, SALIENTE, "Buenos días Marta, lo miramos ahora", 4, autor="Pau Vidal")]
-    (e,) = ejemplos.construir(conv, mensajes)
-    assert e["id"].endswith(":m5") and e["respuesta"]["texto"] == "Buenos días [CLIENTE], lo miramos ahora"
+    agente, persona = ejemplos.construir(conv, mensajes)
+    assert agente["id"].endswith(":m2") and agente["origen"] == "agente_ia"      # se guarda, marcado
+    assert persona["id"].endswith(":m5") and persona["origen"] == "plataforma"
+    assert persona["respuesta"]["texto"] == "Buenos días [CLIENTE], lo miramos ahora"
+    assert [f["rol"] for f in persona["conversacion"]] == ["cliente", "agente_ia", "cliente"]
     lineas, _consulta, _orig = sugerir.conversacion(conv, mensajes)
     assert lineas[1] == "Agente IA de respond.io: ¿Me indicas la matrícula?"
     nota = next(l for l in lineas if l.startswith("Nota interna"))
     assert "Marta" not in nota and "08025" not in nota and "[CP]" in nota and "RECAMBIOS" in nota
     assert lineas[-1] == "Nosotros: Buenos días [CLIENTE], lo miramos ahora"
+
+
+def test_el_asistente_no_imita_a_los_agentes_ia(tmp_path):
+    a = almacen.Almacen(tmp_path, pc="PC1")
+    _activar(a)
+    agente = _ej(1, "opisto", "¿La culata está disponible?", "RESPUESTA DEL AGENTE IA")
+    agente["origen"] = "agente_ia"
+    a.anadir(almacen.EJEMPLOS, [agente, _ej(2, "opisto", "¿La culata está disponible?",
+                                            "RESPUESTA DE PERSONA")])
+    cliente = _ClienteFalso()
+    sug = sugerir.sugerir(_conv(), MENSAJES, cliente=cliente, alm=a, erp=lambda c, t: "")
+    usuario = cliente.llamadas[0]["messages"][0]["content"]
+    assert sug.ejemplos == 1 and "RESPUESTA DE PERSONA" in usuario
+    assert "RESPUESTA DEL AGENTE IA" not in usuario
