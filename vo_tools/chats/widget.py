@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QStringListModel, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication,
     QCompleter,
@@ -464,7 +465,9 @@ class ChatsWidget(QWidget):
         dlay.addWidget(self.titulo)
         dlay.addWidget(self.detalle)
         self.hilo = QTextBrowser()
-        self.hilo.setOpenExternalLinks(True)
+        # Imágenes: visor de VOTools (usuario 08/11/2026); lo demás, con su programa.
+        self.hilo.setOpenLinks(False)
+        self.hilo.anchorClicked.connect(self._clic_hilo)
         dlay.addWidget(self.hilo, 1)
         self.respuesta = CajaRespuesta(lambda: self.enviar())
         self.respuesta.setPlaceholderText("Escribe la respuesta. Intro envía; "
@@ -566,6 +569,20 @@ class ChatsWidget(QWidget):
         else:
             self.pestanas.setCurrentIndex(2)
         return self.presupuestos
+
+    def imagenes_hilo(self) -> list:
+        """Adjuntos de imagen del hilo ya descargados (los que se ven en miniatura)."""
+        return [a for m in self.mensajes for a in m.adjuntos
+                if a.tipo == IMAGEN and a.local and Path(a.local).is_file()]
+
+    def _clic_hilo(self, url: QUrl) -> None:
+        imagenes = self.imagenes_hilo()
+        for i, a in enumerate(imagenes):
+            if QUrl(a.url) == url:
+                from vo_tools.ui.visor import mostrar_imagenes
+                mostrar_imagenes(self, [x.local for x in imagenes], i, "Imagen del chat")
+                return
+        QDesktopServices.openUrl(url)          # vídeo, audio, archivos, enlaces del texto
 
     def _abrir_pieza(self):
         """La pestaña «Pieza» (creada la primera vez) y la deja delante."""

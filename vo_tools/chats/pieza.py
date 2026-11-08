@@ -6,11 +6,11 @@ webs: usuario 08/11/2026). Solo lectura."""
 from __future__ import annotations
 
 import html
-import webbrowser
 from pathlib import Path
 
 import httpx
 from PySide6.QtCore import QUrl
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QTextBrowser, QVBoxLayout, QWidget
 
 import src.crm.vo_client as vc
@@ -127,8 +127,8 @@ class PiezaWidget(QWidget):
         self.info = InfoBar()
         lay.addWidget(self.info)
         self.ficha = QTextBrowser()
-        self.ficha.setOpenLinks(False)          # las fotos se abren en grande fuera
-        self.ficha.anchorClicked.connect(lambda url: webbrowser.open(url.toString()))
+        self.ficha.setOpenLinks(False)          # las fotos se amplían en el visor de VOTools
+        self.ficha.anchorClicked.connect(self._clic_foto)
         lay.addWidget(self.ficha, 1)
         self._botones()
 
@@ -156,6 +156,15 @@ class PiezaWidget(QWidget):
 
     def _fallo(self, exc: BaseException) -> None:
         self.info.mostrar(describir_error(exc), "error")
+
+    def _clic_foto(self, url: QUrl) -> None:
+        fotos = [(u, r) for u, r in (self.datos or {}).get("fotos") or [] if r and Path(r).is_file()]
+        for i, (u, _r) in enumerate(fotos):
+            if QUrl(u) == url:
+                from vo_tools.ui.visor import mostrar_imagenes
+                mostrar_imagenes(self, [r for _u, r in fotos], i, f"Pieza {self.id_pieza}")
+                return
+        QDesktopServices.openUrl(url)          # foto que no se pudo bajar
 
     def al_cambiar_tema(self) -> None:
         if self.datos:

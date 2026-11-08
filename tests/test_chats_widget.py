@@ -482,3 +482,24 @@ def test_opisto_id_de_la_pieza_abre_su_ficha_del_erp_en_la_pestana_pieza(pantall
         assert trozo in texto
     assert not hasattr(w, "btn_portal")                        # sin botones que abran webs
     assert [k for k, _ in pz.filas({"nombre": "x"})] == []      # lo vacío no sale
+
+
+def test_el_chat_abre_las_imagenes_en_el_visor_y_lo_demas_fuera(pantalla, monkeypatch, tmp_path):
+    from src.chats.modelo import ARCHIVO, ENTRANTE, IMAGEN, Adjunto, Mensaje
+    from datetime import datetime, timezone
+    from vo_tools.chats import widget as wmod
+    from vo_tools.ui import visor as vs
+    from tests.test_visor import _foto
+    from PySide6.QtCore import QUrl
+    abiertos, externos = [], []
+    monkeypatch.setattr(vs, "mostrar_imagenes", lambda p, r, i, t: abiertos.append((r, i)))
+    monkeypatch.setattr(wmod.QDesktopServices, "openUrl", externos.append)
+    uno, dos = _foto(tmp_path, "1.png", 50, 50), _foto(tmp_path, "2.png", 50, 50)
+    pantalla.mensajes = [Mensaje("1", ENTRANTE, "", datetime.now(timezone.utc), adjuntos=[
+        Adjunto(IMAGEN, "https://x/1.jpg", "1.jpg", local=uno),
+        Adjunto(IMAGEN, "https://x/2.jpg", "2.jpg", local=dos),
+        Adjunto(ARCHIVO, "https://x/f.pdf", "f.pdf")])]
+    pantalla._clic_hilo(QUrl("https://x/2.jpg"))
+    assert abiertos == [([uno, dos], 1)]
+    pantalla._clic_hilo(QUrl("https://x/f.pdf"))
+    assert externos == [QUrl("https://x/f.pdf")]
