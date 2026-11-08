@@ -762,3 +762,128 @@ def test_comentario_no_cambia_pendiente(tmp_path):
     assert [x.id_externo for x in cache.mensajes["respondio:1"]] == ["local-c1"]
     service._resumir(conv, [Mensaje("1", ENTRANTE, "hola", T0), m])
     assert conv.pendiente and conv.ultimo_texto == "hola"     # el comentario no cuenta
+
+
+# --- eBay: ofertas (Best Offer) y pedido del comprador ----------------------------
+
+def _oferta(oid, comprador, item, precio, moneda="EUR", horas=24, anuncio="320.1"):
+    """BestOffer + Item con la forma real de GetBestOffers (vista 08/11/2026)."""
+    caduca = (datetime.now(timezone.utc) + timedelta(hours=horas)).strftime(
+        "%Y-%m-%dT%H:%M:%S.000Z")
+    return (f"<ItemBestOffers><Role>Seller</Role><BestOfferArray><BestOffer>"
+            f"<BestOfferID>{oid}</BestOfferID><ExpirationTime>{caduca}</ExpirationTime>"
+            f"<Buyer><UserID>{comprador}</UserID></Buyer>"
+            f'<Price currencyID="{moneda}">{precio}</Price><Status>Pending</Status>'
+            f"<Quantity>1</Quantity><BestOfferCodeType>BuyerBestOffer</BestOfferCodeType>"
+            f'</BestOffer></BestOfferArray><Item><BuyItNowPrice currencyID="{moneda}">{anuncio}'
+            f"</BuyItNowPrice><ItemID>{item}</ItemID><Title>AIR CONDITIONING PIPES</Title>"
+            f"</Item></ItemBestOffers>")
+
+
+def _handler_ofertas(vistos, recibidos=(), ofertas=(), transacciones=""):
+    base = _ebay_handler(vistos, recibidos)
+
+    def handler(req):
+        llamada = req.headers.get("X-EBAY-API-CALL-NAME", "")
+        if llamada == "GetBestOffers":
+            cuerpo = req.content.decode()
+            vistos.append((llamada, cuerpo))
+            if "<ItemID>" in cuerpo:      # con ItemID la respuesta es plana (real)
+                import re
+                item = re.search(r"<ItemID>(.*?)</ItemID>", cuerpo).group(1)
+                planas = [o.replace("<ItemBestOffers><Role>Seller</Role>", "")
+                           .replace("</ItemBestOffers>", "") for o in ofertas if item in o]
+                return httpx.Response(200, text=_xml(llamada, "".join(planas)))
+            return httpx.Response(200, text=_xml(llamada, "<ItemBestOffersArray>"
+                                                 + "".join(ofertas) + "</ItemBestOffersArray>"))
+        if llamada in ("RespondToBestOffer", "GetItemTransactions"):
+            vistos.append((llamada, req.content.decode()))
+            return httpx.Response(200, text=_xml(llamada, transacciones))
+        return base(req)
+    return handler
+
+
+def test_ebay_oferta_crea_o_marca_pendiente_la_conversacion():
+    recibidos = [_cab("1", "moha", -60, item="880081936084", replied="true")]
+    enviados = [_cab("2", "moha", -30, carpeta="1", item="880081936084")]
+    ofertas = [_oferta("282132760", "moha", "880081936084", "220.0", "GBP", horas=1),
+               _oferta("173723597", "genna", "800876926759", "1000.0", anuncio="3214.17")]
+    vistos = []
+    base = _handler_ofertas(vistos, recibidos, ofertas)
+
+    def handler(req):        # enviados aparte (el helper solo tiene recibidos)
+        if "<FolderID>1</FolderID>" in req.content.decode():
+            return httpx.Response(200, text=_xml("GetMyMessages", "<Messages>"
+                                                 + "".join(enviados) + "</Messages>"))
+        return base(req)
+
+    with _cli(handler) as cli:
+        convs = {c.id_externo: c for c in _con().conversaciones(cli, None)}
+        moha, genna = convs["moha|880081936084"], convs["genna|800876926759"]
+        assert moha.pendiente and moha.estado_plataforma == "Oferta pendiente"
+        assert moha.ultimo_texto.startswith("💶 El comprador envió una oferta: 220,00 £ "
+                                            "(anuncio: 320,10 £).")
+        assert genna.pendiente and genna.extra["anuncio"] == "800876926759"   # solo oferta
+        msgs = _con().mensajes(cli, moha)
+    oferta = next(m for m in msgs if m.original.get("negotiation_id"))
+    assert oferta.idioma == "ES" and oferta.original["oferta_moneda"] == "GBP"
+    assert service.oferta_activa(moha, msgs) == "282132760"
+    assert service.moneda_oferta(msgs, "282132760") == "GBP"
+    service._resumir(moha, msgs)            # nuestra respuesta es posterior a la oferta…
+    assert moha.pendiente                   # …pero sigue pendiente mientras esté activa
+
+
+def test_ebay_si_getbestoffers_falla_los_chats_siguen():
+    def handler(req):
+        if req.headers.get("X-EBAY-API-CALL-NAME") == "GetBestOffers":
+            return httpx.Response(200, text=_xml("GetBestOffers", "<Errors><LongMessage>x"
+                                                 "</LongMessage></Errors>", "Failure"))
+        return _ebay_handler([], [_cab("1", "ana", -5)], [], {"1": "Hola"})(req)
+    with _cli(handler) as cli:
+        assert [c.id_externo for c in _con().conversaciones(cli, None)] == [
+            "ana|880076379067"]
+
+
+def test_ebay_responder_oferta_xml():
+    vistos = []
+    conv = Conversacion("ebay", "moha|880081936084", "moha", extra={"anuncio": "880081936084"})
+    with _cli(_handler_ofertas(vistos)) as cli:
+        _con().responder_oferta(cli, conv, "282132760", "counter", precio=260, moneda="GBP")
+        _con().responder_oferta(cli, conv, "282132760", "reject")
+    cuerpos = [c for n, c in vistos if n == "RespondToBestOffer"]
+    assert ("<ItemID>880081936084</ItemID><BestOfferID>282132760</BestOfferID>"
+            "<Action>Counter</Action><CounterOfferPrice currencyID=\"GBP\">260.00"
+            "</CounterOfferPrice><CounterOfferQuantity>1</CounterOfferQuantity>") in cuerpos[0]
+    assert "<Action>Decline</Action>" in cuerpos[1]
+    with pytest.raises(ValueError):
+        et.responder_oferta(None, "t", "1", "2", "counter")
+
+
+def test_ebay_pedido_del_comprador_por_transacciones():
+    trans = ("<TransactionArray><Transaction><Buyer><UserID>otro</UserID></Buyer>"
+             "<ExtendedOrderID>99-1-1</ExtendedOrderID><CreatedDate>2026-10-21T08:00:00.000Z"
+             "</CreatedDate></Transaction><Transaction><Buyer><UserID>RedHornBull</UserID>"
+             "</Buyer><ExtendedOrderID>11-15317-90214</ExtendedOrderID><CreatedDate>"
+             "2026-10-20T08:34:16.000Z</CreatedDate></Transaction></TransactionArray>")
+    vistos = []
+    conv = Conversacion("ebay", "redhornbull|198242281547", "redhornbull",
+                        extra={"anuncio": "198242281547", "comprador": "redhornbull"})
+    with _cli(_handler_ofertas(vistos, transacciones=trans)) as cli:
+        assert _con().pedido(cli, conv) == "11-15317-90214"
+        assert _con().pedido(cli, conv) == "11-15317-90214"     # ya guardado: sin llamar
+    assert len([n for n, _ in vistos if n == "GetItemTransactions"]) == 1
+    sin = Conversacion("ebay", "x|1", "x", extra={"anuncio": "1"})
+    with _cli(_handler_ofertas([])) as cli, pytest.raises(ChatConectorError, match="120 días"):
+        _con().pedido(cli, sin)
+
+
+def test_correo_del_cliente_aunque_lo_escriba_con_espacios():
+    msgs = [Mensaje("1", ENTRANTE, "Die Rechnung bitte an : rechnung@trave-kontor .de / Danke",
+                    T0),
+            Mensaje("2", SALIENTE, "Escríbanos a ventaonline@recomotor.com", T0)]
+    assert service.correo_en_mensajes(msgs) == "rechnung@trave-kontor.de"
+    assert service.correo_en_mensajes([Mensaje("1", ENTRANTE, "Mail: a.b@x.de. Gracias", T0)]
+                                      ) == "a.b@x.de"
+    assert service.correo_en_mensajes([]) == ""
+    assert service.RE_CORREO_VALIDO.match("rechnung@trave-kontor.de")
+    assert not service.RE_CORREO_VALIDO.match("rechnung@trave-kontor .de")

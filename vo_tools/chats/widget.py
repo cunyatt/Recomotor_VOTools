@@ -211,6 +211,8 @@ def busqueda_vo(conv: Conversacion | None) -> str:
         return ref if RE_PEDIDO_ECOOPARTS.match(ref) else ""
     if conv and conv.plataforma == "recambiofacil":
         return cif_de(conv)
+    if conv and conv.plataforma == "ebay" and conv.extra.get("anuncio"):
+        return service.PREFIJO_PEDIDO_EBAY + conv.clave   # su pedido → venta de VO
     return ""
 
 
@@ -705,7 +707,10 @@ class ChatsWidget(QWidget):
                 guardar_cif_rf(conv.id_externo, cif)
                 busqueda = cif
             if busqueda:
-                self._abrir_presupuestos().buscar(busqueda, conv.cliente, conv.clave)
+                self._abrir_presupuestos().buscar(
+                    busqueda, conv.cliente, conv.clave,
+                    correo=service.correo_en_mensajes(self.mensajes)
+                    if conv.plataforma == "ebay" else "")
 
     def _hilo_cargado(self, clave: str, resultado) -> None:
         if clave != self.actual:
@@ -828,7 +833,8 @@ class ChatsWidget(QWidget):
         if accion == "counter":
             precio_str, ok = QInputDialog.getText(
                 self, "Contraoferta",
-                f"Precio de la contraoferta (€):\n\n{precio}",
+                f"Precio de la contraoferta ({service.moneda_oferta(self.mensajes, nid)}):"
+                f"\n\n{precio}",
                 text="")
             if not ok or not precio_str.strip():
                 return
@@ -842,7 +848,7 @@ class ChatsWidget(QWidget):
             self._gestionando = True
             self._botones()
             run_in_thread(service.enviar_contraoferta, conv.clave, precio_eur, confirmado=True,
-                          cache=self.cache,
+                          negotiation_id=nid, cache=self.cache,
                           on_ok=lambda msg: self._oferta_respondida(msg),
                           on_error=self._fallo_gestion)
             return

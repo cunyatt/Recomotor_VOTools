@@ -331,7 +331,7 @@ def test_telefono_se_copia_y_el_nombre_abre_vo(pantalla, monkeypatch):
         def __init__(self):
             super().__init__("p")
 
-        def buscar(self, texto, cliente="", clave=""):
+        def buscar(self, texto, cliente="", clave="", correo=""):
             buscados.append((texto, clave))
 
     monkeypatch.setattr(vp_w, "PresupuestosWidget", PresFalso)
@@ -403,3 +403,49 @@ def test_ecooparts_como_ebay_y_archivar(qapp, tmp_path, monkeypatch):
     p.cerrar_conversacion()
     assert llamadas[-1][0] == "cerrar" and llamadas[-1][1] == ("ecooparts:6",)
     p.close()
+
+
+# --- eBay: factura por correo (08/11/2026) -----------------------------------------
+
+def test_factura_ebay_por_correo_con_el_pdf_de_vo(monkeypatch):
+    from vo_tools.chats import presupuestos as pr
+    from src.correo import gmail
+    enviados = []
+
+    class GmailFalso:
+        def firma(self, cli):
+            return "<b>Recomotor</b>"
+
+        def enviar(self, cli, msg):
+            enviados.append(msg)
+
+    monkeypatch.setattr(gmail, "SesionGmail", GmailFalso)
+    monkeypatch.setattr(pr, "_con_vo", lambda f, *a: ("VO-2628898.pdf", b"%PDF-1.4 x"))
+    p = {"numero": "PVO-2635073", "es_venta": True,
+         "_venta": {"codigo_pedido": "11-15317-90214"}}
+    assert pr.enviar_factura_correo(p, " rechnung@trave-kontor.de ") == (
+        "Factura VO-2628898 enviada a rechnung@trave-kontor.de.")
+    msg = enviados[0]
+    assert msg["To"] == "rechnung@trave-kontor.de"
+    assert msg["Subject"] == "Factura VO-2628898 - pedido eBay 11-15317-90214"
+    adjunto = next(msg.iter_attachments())
+    assert adjunto.get_filename() == "VO-2628898.pdf"
+    assert adjunto.get_content() == b"%PDF-1.4 x"
+    assert "Please find attached invoice VO-2628898" in msg.get_body(("plain",)).get_content()
+    with pytest.raises(ValueError, match="no parece"):
+        pr.enviar_factura_correo(p, "rechnung@trave-kontor .de")
+    assert len(enviados) == 1
+
+
+def test_presupuestos_ebay_solo_factura_por_correo(qapp):
+    from vo_tools.chats import presupuestos as pr
+    w = pr.PresupuestosWidget()
+    w.clave_conv = "ebay:redhornbull|198242281547"
+    w._pintar([{"id": 1, "numero": "PVO-2635073", "es_venta": True, "piezas": [],
+                "_venta": {"codigo_pedido": "11-15317-90214"}}])
+    assert not w.btn_correo.isHidden() and w.btn_correo.isEnabled()
+    assert w.btn_factura.isHidden() and w.btn_enviar.isHidden() and w.btn_pdf.isHidden()
+    assert "11-15317-90214" in w.titulo.text()
+    w.clave_conv = "respondio:1"
+    w._botones()
+    assert w.btn_correo.isHidden() and not w.btn_factura.isHidden()

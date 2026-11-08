@@ -18,6 +18,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
+import re
+
 import httpx
 
 from src.chats import drive, medios, traduccion
@@ -233,6 +235,9 @@ def _resumir(conv: Conversacion, mensajes: list[Mensaje]) -> None:
         conv.fecha_ultimo = ultimo.fecha
         conv.ultimo_texto = ultimo.texto
         conv.ultima_direccion = ultimo.direccion
+    # eBay: una oferta activa sigue pendiente aunque después le hayamos escrito.
+    if conv.plataforma == "ebay" and any(m.original.get("negotiation_id") for m in mensajes):
+        conv.ultima_direccion = ENTRANTE
 
 
 def ultimo_id(mensajes: list[Mensaje]) -> str:
@@ -423,6 +428,7 @@ def enviar_pdf(clave: str, nombre: str, contenido: bytes, texto: str = "", *,
 
 
 def enviar_contraoferta(clave: str, precio_eur: float, *, confirmado: bool,
+                        negotiation_id: str = "",
                         cache: CacheChats | None = None,
                         lista: list[ConectorChat] | None = None) -> str:
     if not confirmado:
@@ -430,6 +436,8 @@ def enviar_contraoferta(clave: str, precio_eur: float, *, confirmado: bool,
     cache = cache or CacheChats()
     conv = _conversacion(cache, clave)
     con = _conector(conv.plataforma, lista)
+    if conv.plataforma == "ebay":
+        return _oferta_ebay(con, conv, negotiation_id, "counter", precio_eur)
     if not hasattr(con, "contraoferta"):
         raise ChatsError(f"{con.nombre} no tiene contraoferta de precio.")
     part_sku = conv.extra.get("id_pieza_ovoko") or ""
@@ -442,8 +450,9 @@ def enviar_contraoferta(clave: str, precio_eur: float, *, confirmado: bool,
 
 
 def oferta_activa(conv: Conversacion | None, mensajes: list[Mensaje]) -> str:
-    """negotiation_id de l'oferta activa (STARTED) del hilo, o '' si no n'hi ha."""
-    if not conv or conv.plataforma != "ovoko":
+    """negotiation_id de l'oferta activa (STARTED) del hilo, o '' si no n'hi ha.
+    eBay: solo llegan las ofertas activas (BestOfferID)."""
+    if not conv or conv.plataforma not in ("ovoko", "ebay"):
         return ""
     for m in reversed(mensajes):
         if m.original.get("oferta_cerrada"):
@@ -469,6 +478,8 @@ def responder_oferta(clave: str, negotiation_id: str, accion: str, *,
     cache = cache or CacheChats()
     conv = _conversacion(cache, clave)
     con = _conector(conv.plataforma, lista)
+    if conv.plataforma == "ebay":
+        return _oferta_ebay(con, conv, negotiation_id, accion)
     if not hasattr(con, "aceptar_oferta"):
         raise ChatsError(f"{con.nombre} no tiene ofertas de precio.")
     part_sku = conv.extra.get("id_pieza_ovoko") or ""
@@ -479,6 +490,64 @@ def responder_oferta(clave: str, negotiation_id: str, accion: str, *,
         return "Oferta aceptada."
     con.rechazar_oferta(negotiation_id, part_sku)
     return "Oferta rechazada."
+
+
+def moneda_oferta(mensajes: list[Mensaje], negotiation_id: str) -> str:
+    """Moneda de la oferta (eBay UK = GBP); € por defecto."""
+    m = next((m for m in mensajes if m.original.get("negotiation_id") == negotiation_id), None)
+    return str((m.original.get("oferta_moneda") if m else "") or "EUR")
+
+
+def _oferta_ebay(con, conv: Conversacion, oferta_id: str, accion: str,
+                 precio: float | None = None) -> str:
+    """eBay ``RespondToBestOffer``. La moneda y la cantidad salen de la oferta."""
+    if not oferta_id:
+        raise ChatsError("No hay ninguna oferta activa en esta conversación.")
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        if accion == "counter":
+            msgs = con.mensajes(cli, conv)
+            m = next((m for m in msgs if m.original.get("negotiation_id") == oferta_id), None)
+            if m is None:
+                raise ChatsError("Esta oferta ya no está activa en eBay.")
+            moneda = str(m.original.get("oferta_moneda") or "EUR")
+            con.responder_oferta(cli, conv, oferta_id, "counter", precio=precio, moneda=moneda,
+                                 cantidad=int(m.original.get("oferta_cantidad") or 1))
+            return f"Contraoferta de {precio:.2f} {moneda} enviada."
+        con.responder_oferta(cli, conv, oferta_id, accion)
+    return "Oferta aceptada." if accion == "accept" else "Oferta rechazada."
+
+
+# --- eBay: factura por correo (08/11/2026) ----------------------------------------
+# Hay compradores que piden la factura por el chat y dan un correo (visto de verdad:
+# «rechnung@trave-kontor .de», con un espacio). Se busca la venta en VO por el
+# número de pedido de eBay y se manda el PDF desde ventaonline@recomotor.com.
+
+PREFIJO_PEDIDO_EBAY = "pedido-ebay:"     # búsqueda en VO por el pedido de la conversación
+RE_CORREO = re.compile(r"[\w.+-]+\s?@\s?[\w-]+(?:\s?\.[A-Za-z0-9-]+)+")
+RE_CORREO_VALIDO = re.compile(r"^[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}$")
+
+
+def correo_en_mensajes(mensajes: list[Mensaje]) -> str:
+    """El último correo que escribió el cliente en el hilo ('' si ninguno)."""
+    for m in reversed(mensajes):
+        if m.direccion == ENTRANTE:
+            hallados = RE_CORREO.findall(m.texto or "")
+            if hallados:
+                return re.sub(r"\s", "", hallados[-1]).strip(".")
+    return ""
+
+
+def pedido_ebay(clave: str, cache: CacheChats | None = None,
+                lista: list[ConectorChat] | None = None) -> str:
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    if conv.plataforma != "ebay":
+        raise ChatsError("Solo para conversaciones de eBay.")
+    con = _conector("ebay", lista)
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        pedido = con.pedido(cli, conv)
+    cache.guardar()
+    return pedido
 
 
 def max_adjuntos(conv: Conversacion | None) -> int:
