@@ -60,10 +60,11 @@ class ResultadoActualizacion:
 
 def _fabricas() -> list[tuple[str, Callable[[], ConectorChat]]]:
     """(nombre, crear) de cada plataforma. ``crear`` lanza si faltan credenciales."""
-    from src.chats import ebay, ecooparts, respondio
+    from src.chats import ebay, ecooparts, ovoko, respondio
     return [("WhatsApp (respond.io)", respondio.ConectorRespondio),
             ("eBay", ebay.ConectorEbay),
-            ("Ecooparts", ecooparts.ConectorEcooparts)]
+            ("Ecooparts", ecooparts.ConectorEcooparts),
+            ("Ovoko", ovoko.ConectorOvoko)]
 
 
 def conectores() -> tuple[list[ConectorChat], list[str]]:
@@ -327,10 +328,12 @@ def cerrar(clave: str, *, confirmado: bool, cache: CacheChats | None = None,
 # cada conector; aquí para que la pantalla lo sepa sin crear conectores).
 ADJUNTOS_ENVIABLES = {"ebay": ("imagen",),
                       "respondio": ("imagen", "video", "audio", "archivo"),
-                      "ecooparts": ("imagen", "archivo")}
-MAX_ADJUNTOS = {"ecooparts": 10}   # el resto, 5
+                      "ecooparts": ("imagen", "archivo"),
+                      "ovoko": ("imagen", "archivo")}
+MAX_ADJUNTOS = {"ecooparts": 10, "ovoko": 10}   # el resto, 5
 FILTRO_ARCHIVOS = {
     "ecooparts": "Imágenes y PDF (*.jpg *.jpeg *.png *.gif *.webp *.pdf)",
+    "ovoko": "Imágenes y PDF (*.jpg *.jpeg *.png *.gif *.webp *.pdf)",
     "ebay": "Imágenes (*.jpg *.jpeg *.png *.gif *.webp)",
     "respondio": "Imágenes, vídeos, audios y PDF (*.jpg *.jpeg *.png *.webp *.mp4 *.3gp "
                  "*.mp3 *.ogg *.opus *.m4a *.aac *.amr *.pdf)",

@@ -64,6 +64,12 @@ CUENTAS: tuple[Cuenta, ...] = (
            ayuda="El código que va en la dirección de PRO después de /id/."),
     Cuenta("ovoko", "Ovoko", "cred_ovoko.json",
            (_USUARIO, _CONTRASENA, Campo("user_token", "User token", secreto=True))),
+    Cuenta("ovoko_web", "Ovoko (chat web)", "cred_ovoko_web.json",
+           (Campo("email", "Email de la web"), _CONTRASENA),
+           sesiones=("ovoko_web_session.json",),
+           ayuda="El correo y la contraseña con los que se entra en recomotor.rrr.lt "
+                 "(no es el usuario de la API). Para los chats de Ovoko.",
+           obligatorios=("email", "password")),
     Cuenta("ebay", "eBay", "cred_ebay.json",
            (Campo("app_id", "App ID (Client ID)"),
             Campo("cert_id", "Cert ID (Client Secret)", secreto=True),

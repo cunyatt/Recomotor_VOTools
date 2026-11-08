@@ -72,7 +72,8 @@ ORDEN_ANTIGUOS = "Más antiguos primero"
 ORDENES = (ORDEN_RECIENTES, ORDEN_ANTIGUOS, ORDEN_PENDIENTES)
 _CLAVE_EQUIPO = "chats/equipo"
 _CLAVE_ORDEN = "chats/orden"
-_NOMBRE_PLATAFORMA = {"respondio": "WhatsApp", "ebay": "eBay", "ecooparts": "Ecooparts"}
+_NOMBRE_PLATAFORMA = {"respondio": "WhatsApp", "ebay": "eBay", "ecooparts": "Ecooparts",
+                      "ovoko": "Ovoko"}
 COLUMNAS = ("Plataforma", "Cliente", "Último mensaje", "Fecha", "Estado")
 
 

@@ -38,6 +38,7 @@ FICHEROS_COMPARTIDOS: tuple[str, ...] = (
     "cred_francecasse.json",
     "cred_pro.json",
     "cred_ovoko.json",
+    "cred_ovoko_web.json",        # login web de Ovoko (chats)
     "cred_ebay.json",             # API de eBay (seguimiento de envíos)
     "cred_gmail_cliente.json",    # cliente OAuth de Google Cloud (Cancelaciones)
     "cred_telegram.json",         # bot del grupo del almacén (Consultas almacén)
