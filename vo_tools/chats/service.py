@@ -152,7 +152,21 @@ def cargar_hilo(clave: str, cache: CacheChats | None = None,
         traducir_hilo(cli, conv, mensajes)
     _resumir(conv, mensajes)
     cache.guardar()
+    recopilar_ejemplos(conv, mensajes)
     return conv, mensajes
+
+
+def recopilar_ejemplos(conv: Conversacion, mensajes: list[Mensaje]) -> int:
+    """Guarda (anonimizadas) nuestras respuestas de este hilo como ejemplos para
+    entrenar al agente de IA (usuario 08/11/2026). Las ya guardadas se saltan; nunca
+    rompe la carga del hilo."""
+    try:
+        from src.ia import almacen, ejemplos
+        if almacen.desactivado():
+            return 0
+        return almacen.almacen().anadir(almacen.EJEMPLOS, ejemplos.construir(conv, mensajes))
+    except Exception:  # noqa: BLE001 — los ejemplos nunca frenan el chat
+        return 0
 
 
 # --- Traducciones (DeepL) --------------------------------------------------------

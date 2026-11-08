@@ -13,6 +13,7 @@ retrollamadas se ejecutan en el hilo de la interfaz.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
@@ -56,12 +57,28 @@ class _Tarea(QRunnable):
         self._fn, self._args, self._kwargs, self._senales = fn, args, kwargs, senales
 
     def run(self) -> None:
+        inicio = time.monotonic()
         try:
             resultado = self._fn(*self._args, **self._kwargs)
         except BaseException as e:  # noqa: BLE001 — todo fallo vuelve a la pantalla
+            _registrar(self._fn, type(e).__name__, inicio)
             self._senales.error.emit(e)
         else:
+            _registrar(self._fn, "ok", inicio)
             self._senales.ok.emit(resultado)
+
+
+# La subida de los propios datos no se registra (sería ruido cada 10 minutos).
+_SIN_REGISTRO = ("sincronizar_ahora",)
+
+
+def _registrar(fn, resultado: str, inicio: float) -> None:
+    nombre = getattr(fn, "__name__", "") or type(fn).__name__
+    if nombre in _SIN_REGISTRO:
+        return
+    from vo_tools import uso
+    uso.registrar("tarea", nombre, resultado=resultado,
+                  ms=int((time.monotonic() - inicio) * 1000))
 
 
 # Referencias vivas hasta que la tarea acaba (si no, el recolector las borra).

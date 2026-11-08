@@ -5,6 +5,8 @@ import os
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Las pruebas nunca registran uso ni suben a Drive (salvo las que lo activan).
+os.environ["VOTOOLS_SIN_DATOS_IA"] = "1"
 
 
 @pytest.fixture(scope="session")
@@ -39,6 +41,23 @@ def _cerrar_qt(app) -> None:
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
     gc.collect()
+
+
+@pytest.fixture(autouse=True)
+def _datos_ia_en_temporal(tmp_path, tmp_path_factory):
+    """Ejemplos y registro de uso a una carpeta temporal: las pruebas no escriben en
+    el %APPDATA% de verdad. Al acabar tampoco vuelve al de verdad (un temporizador
+    que salte después escribiría allí)."""
+    from src.ia import almacen
+    almacen.usar(almacen.Almacen(tmp_path / "datos_ia", pc="PRUEBAS"))
+    yield
+    almacen.usar(almacen.Almacen(tmp_path_factory.getbasetemp() / "datos_ia_fin", pc="PRUEBAS"))
+
+
+@pytest.fixture
+def datos_ia_activos(monkeypatch):
+    """Para las pruebas del propio registro: lo activa (en la carpeta temporal)."""
+    monkeypatch.delenv("VOTOOLS_SIN_DATOS_IA", raising=False)
 
 
 @pytest.fixture(autouse=True)

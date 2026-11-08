@@ -24,7 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 import src.crm.vo_client as vc
-from vo_tools import APP_NOMBRE, __version__, actualizador, pendientes
+from vo_tools import APP_NOMBRE, __version__, actualizador, pendientes, uso
 from vo_tools.modules import ModuleDef, modulos_visibles
 from vo_tools.ui import theme
 from vo_tools.ui.components import Logo, Perfil, avisar, confirmar
@@ -39,6 +39,7 @@ _ROL_CONTADOR = Qt.ItemDataRole.UserRole + 2  # (texto, tono) de la pastilla, o 
 INTERVALOS_AUTO: tuple[tuple[int, str], ...] = (
     (0, "Desactivada"), (30, "Cada 30 minutos"), (60, "Cada hora"))
 MINUTOS_AUTO_DEFECTO = 30
+MINUTOS_SUBIR_DATOS = 10
 _CLAVE_AUTO = "pendientes/auto_minutos"
 _ANCHO_ABIERTO = 268
 _ANCHO_PLEGADO = 76
@@ -154,6 +155,12 @@ class MainWindow(QMainWindow):
         self._timer_pendientes.timeout.connect(self._auto_actualizar)
         self.menu_perfil = self._crear_menu_perfil()
         self._aplicar_auto_actualizar(self.minutos_auto_actualizar())
+        # Datos para la IA (ejemplos y registro de uso) a Google Drive: al minuto de
+        # abrir y después cada 10 minutos, en segundo plano y sin avisos.
+        self._timer_datos = QTimer(self)
+        self._timer_datos.timeout.connect(self.subir_datos)
+        self._timer_datos.start(MINUTOS_SUBIR_DATOS * 60_000)
+        QTimer.singleShot(60_000, self.subir_datos)
         lay.addWidget(self.perfil)
         lay.addSpacing(10)
 
@@ -243,7 +250,12 @@ class MainWindow(QMainWindow):
         dialogo.crm_cambiado.connect(self._al_cambiar_usuario_crm)
         dialogo.exec()
 
+    def subir_datos(self) -> None:
+        from src.ia import drive_datos
+        run_in_thread(drive_datos.sincronizar_ahora, on_error=lambda _e: None)
+
     def _al_cambiar_usuario_crm(self, usuario: str) -> None:
+        uso.olvidar_usuario()
         self.perfil.nombre.setText(usuario or "Sin usuario de VO")
         self.perfil.avatar.setText((usuario.strip()[:1] or "?").upper())
 
@@ -432,6 +444,8 @@ class MainWindow(QMainWindow):
         w = self._abiertos[key]
         self._zona.setCurrentWidget(w)
         self._seleccionar_en_menu(key)
+        uso.poner_modulo(key)
+        uso.registrar("modulo", key)
         return w
 
     # --- Procesar todo -------------------------------------------------------
