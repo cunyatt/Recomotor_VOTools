@@ -311,9 +311,7 @@ def test_modo_comentario_y_menciones(pantalla, monkeypatch):
 
 
 def test_telefono_se_copia_y_el_nombre_abre_vo(pantalla, monkeypatch):
-    abiertas = []
     monkeypatch.setattr(w, "run_in_thread", lambda *a, **k: None)
-    monkeypatch.setattr(w.webbrowser, "open", abiertas.append)
     conv = pantalla.cache.conversacion("respondio:2")
     conv.referencia = "+34680873140"
     pantalla.tabla.selectRow(0)
@@ -339,7 +337,7 @@ def test_telefono_se_copia_y_el_nombre_abre_vo(pantalla, monkeypatch):
     assert pantalla.pestanas.currentIndex() == 2
     assert isinstance(pantalla.pestanas.widget(2), PresFalso)
     assert buscados[-1] == ("680873140", "respondio:2")
-    assert abiertas == []
+    assert not hasattr(w, "webbrowser")                 # Chats ya no abre webs
     # eBay: sin teléfono, sin enlaces.
     pantalla.tabla.selectRow(1)
     assert "href=" not in pantalla.titulo.text()
@@ -451,19 +449,36 @@ def test_presupuestos_ebay_solo_factura_por_correo(qapp):
     assert w.btn_correo.isHidden() and not w.btn_factura.isHidden()
 
 
-def test_opisto_id_de_la_pieza_se_copia_y_abre_el_erp(pantalla, monkeypatch):
-    from PySide6.QtWidgets import QApplication
+def test_opisto_id_de_la_pieza_abre_su_ficha_del_erp_en_la_pestana_pieza(pantalla,
+                                                                         monkeypatch):
+    from vo_tools.chats import pieza as pz
     from vo_tools.chats import widget as wmod
-    abiertas = []
-    monkeypatch.setattr(wmod.webbrowser, "open", abiertas.append)
     conv = Conversacion("opisto", "45796772", "Jean Dupont", referencia="ID 560557 · Cardán",
                         extra={"galaxy_id": "560557"})
     assert wmod.id_pieza_de(conv) == "560557"
     assert wmod.id_pieza_de(Conversacion("ebay", "a|1", "a")) == ""
+    ficha = {"pieza": {"id_referencia_plataforma": 560557,
+                       "nombre": "TRANSMISION DELANTERA DERECHA", "referencia": "MR110335",
+                       "estado_id": 4, "ubicacion_string": "EST10 M05 A06 H01",
+                       "precio_venta": "112.00", "pvp": "135.52", "tipo_pieza_id": 476,
+                       "vehiculo": {"marca_string": "MITSUBISHI", "modelo_string": "GALLOPER",
+                                    "version": "2.5 TD", "matricula": "X1", "km": 199802}},
+             "fotos": [("https://s3/x.jpg", "")]}
+
+    def sincrono(fn, *args, on_ok=None, on_error=None, **kw):
+        on_ok(fn(*args))
+
+    monkeypatch.setattr(pz, "run_in_thread", sincrono)
+    monkeypatch.setattr(pz, "cargar", lambda i: ficha)
     w = pantalla
     monkeypatch.setattr(w, "_conv_actual", lambda: conv)
     w._pintar_cabecera(conv)
     assert "<a href='erp:'>ID 560557</a>" in w.detalle.text()
     w._enlace_cabecera("erp:")
-    assert QApplication.clipboard().text() == "560557"
-    assert abiertas == [wmod.URL_ERP_PIEZAS]
+    assert w.pestanas.currentIndex() == 3 and w.pieza.id_pieza == "560557"
+    texto = w.pieza.ficha.toPlainText()
+    for trozo in ("TRANSMISION DELANTERA DERECHA", "Almacenada", "MR110335",
+                  "EST10 M05 A06 H01", "112,00 €", "135,52 €", "199.802 km", "Foto 1"):
+        assert trozo in texto
+    assert not hasattr(w, "btn_portal")                        # sin botones que abran webs
+    assert [k for k, _ in pz.filas({"nombre": "x"})] == []      # lo vacío no sale

@@ -11,7 +11,6 @@ dirección que dio en el chat.
 
 from __future__ import annotations
 
-import webbrowser
 
 import httpx
 from PySide6.QtWidgets import (
@@ -149,7 +148,6 @@ class PresupuestosWidget(QWidget):
         self.tabla.itemSelectionChanged.connect(self._botones)
         lay.addWidget(self.tabla, 1)
         acciones = QHBoxLayout()
-        self.btn_abrir = Button("Abrir en el navegador", "secundario", lambda: self.abrir())
         self.btn_checkout = Button("Copiar enlace del checkout", "secundario",
                                    lambda: self.copiar_checkout())
         self.btn_reactivar = Button("Reactivar", "secundario", lambda: self.reactivar())
@@ -163,7 +161,7 @@ class PresupuestosWidget(QWidget):
                                   lambda: self._enviar_pdf(enviar_pdf_factura))
         self.btn_enviar = Button("Enviar presupuesto", "primario", lambda: self.enviar())
         self.btn_correo = Button("Factura por correo", "primario", lambda: self.factura_correo())
-        for b in (self.btn_abrir, self.btn_checkout, self.btn_reactivar, self.btn_mensaje):
+        for b in (self.btn_checkout, self.btn_reactivar, self.btn_mensaje):
             acciones.addWidget(b)
         acciones.addStretch(1)
         for b in (self.btn_pdf, self.btn_factura, self.btn_enviar, self.btn_correo):
@@ -222,8 +220,7 @@ class PresupuestosWidget(QWidget):
 
     def _botones(self) -> None:
         p = self.seleccionado()
-        for b in (self.btn_abrir, self.btn_mensaje):
-            b.setEnabled(p is not None)
+        self.btn_mensaje.setEnabled(p is not None)
         self.btn_checkout.setEnabled(bool(p and p.get("checkout_id")))
         self.btn_reactivar.setEnabled(bool(p and not p.get("es_venta")))
         al_cliente = bool(p and self.clave_conv and not self._enviando)
@@ -240,11 +237,6 @@ class PresupuestosWidget(QWidget):
         self.btn_enviar.setEnabled(al_cliente and whatsapp)
         self.btn_pdf.setEnabled(al_cliente and (whatsapp or rf))
         self.btn_factura.setEnabled(bool(al_cliente and (whatsapp or rf) and p.get("es_venta")))
-
-    def abrir(self) -> None:
-        p = self.seleccionado()
-        if p:
-            webbrowser.open(vp.url_presupuesto(p))
 
     def copiar_checkout(self) -> None:
         p = self.seleccionado()

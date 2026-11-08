@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import html
 import re
-import webbrowser
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -162,10 +161,6 @@ ANCHO_MINIATURA = 220
 # /presupuestos/1 y su buscador NO lee la dirección (``?search=`` no hace nada), así
 # que se abre la lista y el teléfono va al portapapeles para pegarlo en el buscador.
 URL_VO_PRESUPUESTOS = "https://ventaonline.recomotor.com/presupuestos/1"
-# ERP (08/11/2026): la ficha de una pieza se abre en una ventana dentro de la lista y
-# la dirección no cambia (siempre /piezas/1), así que no hay enlace directo: se copia
-# el ID (``id_referencia_plataforma``) y se abre la lista para pegarlo en «#ID».
-URL_ERP_PIEZAS = "https://erp.recomotor.com/piezas/1"
 
 
 def id_pieza_de(conv: Conversacion | None) -> str:
@@ -409,6 +404,9 @@ class ChatsWidget(QWidget):
         # Presupuestos de VO del cliente (07/11/2026): se crea al abrirla o al pulsar un nombre.
         self.presupuestos: QWidget | None = None
         self.pestanas.addTab(QWidget(), "Presupuestos")
+        # Ficha del ERP de la pieza de la conversación (08/11/2026): al pulsar «ID …».
+        self.pieza: QWidget | None = None
+        self.pestanas.addTab(QWidget(), "Pieza")
         self.pestanas.currentChanged.connect(self._pestana)
         lay.addWidget(self.pestanas, 1)
 
@@ -491,8 +489,6 @@ class ChatsWidget(QWidget):
         fila_adj.addWidget(self.btn_quitar_adjuntos)
         dlay.addLayout(fila_adj)
         botones = QHBoxLayout()
-        self.btn_portal = Button("Abrir en su web", "secundario", lambda: self.abrir_portal())
-        botones.addWidget(self.btn_portal)
         # respond.io: asignar a otra persona del equipo y cerrar (pedido 07/11/2026).
         self.btn_asignar = Button("Asignar…", "secundario", lambda: self.pedir_agentes())
         self.btn_cerrar = Button("Cerrar conversación", "secundario",
@@ -558,6 +554,8 @@ class ChatsWidget(QWidget):
             self._poner_pestana(1, self.whatsapp_web, "WhatsApp Web")
         elif indice == 2:
             self._abrir_presupuestos()
+        elif indice == 3:
+            self._abrir_pieza()
 
     def _abrir_presupuestos(self):
         """La pestaña «Presupuestos» (creada la primera vez) y la deja delante."""
@@ -569,8 +567,20 @@ class ChatsWidget(QWidget):
             self.pestanas.setCurrentIndex(2)
         return self.presupuestos
 
+    def _abrir_pieza(self):
+        """La pestaña «Pieza» (creada la primera vez) y la deja delante."""
+        if self.pieza is None:
+            from vo_tools.chats.pieza import PiezaWidget
+            self.pieza = PiezaWidget()
+            self._poner_pestana(3, self.pieza, "Pieza")
+        else:
+            self.pestanas.setCurrentIndex(3)
+        return self.pieza
+
     def al_cambiar_tema(self) -> None:
         """El hilo lleva colores del tema en su HTML: se vuelve a pintar."""
+        if self.pieza is not None:
+            self.pieza.al_cambiar_tema()
         if self.actual is not None:
             self.hilo.setHtml(html_hilo(self.mensajes or self.cache.mensajes.get(
                 self.actual, []), self.nombres_agentes))
@@ -710,9 +720,8 @@ class ChatsWidget(QWidget):
             QApplication.clipboard().setText(telefono)
             self.info.mostrar(f"Teléfono {telefono} copiado.", "ok")
         elif enlace.startswith("erp:") and id_pieza_de(conv):
-            QApplication.clipboard().setText(id_pieza_de(conv))
-            webbrowser.open(URL_ERP_PIEZAS)
-            self.info.mostrar(f"ID {id_pieza_de(conv)} copiado: pégalo en «#ID» del ERP.", "ok")
+            # Pestaña «Pieza»: su ficha del ERP pintada aquí (usuario 08/11/2026).
+            self._abrir_pieza().mostrar(id_pieza_de(conv))
         elif enlace.startswith("vo:"):
             # Pestaña «Presupuestos»: los del cliente en VO, con sus acciones.
             busqueda = busqueda_vo(conv)
@@ -839,11 +848,6 @@ class ChatsWidget(QWidget):
         self._botones()
         self.info.mostrar(f"No se ha podido: {describir_error(exc)}", "error")
 
-    def abrir_portal(self) -> None:
-        conv = self._conv_actual()
-        if conv and conv.url_portal:
-            webbrowser.open(conv.url_portal)
-
     # --- Ofertes de preu (Ovoko) -----------------------------------------------
     def responder_oferta(self, accion: str) -> None:
         conv = self._conv_actual()
@@ -898,7 +902,6 @@ class ChatsWidget(QWidget):
 
     def _botones(self) -> None:
         conv = self._conv_actual()
-        self.btn_portal.setEnabled(bool(conv and conv.url_portal))
         gestionable = service.gestionable(conv)
         archivable = service.archivable(conv)
         self.btn_asignar.setVisible(gestionable)
