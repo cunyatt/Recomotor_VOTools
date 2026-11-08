@@ -126,10 +126,10 @@ def test_fila_y_html_escapan():
     assert "&lt;b&gt;" in html and "<br>" in html
 
 
-def test_modulo_registrado_y_solo_en_desarrollo():
+def test_modulo_registrado_y_en_el_instalador():
     m = modules.buscar("chats")
     assert m.migrado and m.icon_name == "mensaje"
-    assert "chats" in edicion.MODULOS_FUERA_DEL_INSTALADOR
+    assert "chats" not in edicion.MODULOS_FUERA_DEL_INSTALADOR
 
 
 def _ajustes(tmp_path, **valores):

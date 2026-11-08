@@ -7,6 +7,10 @@ plataforma), para que viajen dentro del instalador.
   ``%APPDATA%\\RecomotorAHK\\`` solo si falta, o todos si el paquete es más
   nuevo que el último restaurado en este PC.
 
+Si al PC que compila le falta alguno, va igualmente con sus campos VACÍOS (usuario
+08/11/2026): así sale en «Contraseñas…» para rellenarlo. Uno vacío nunca pisa uno
+que ya exista en el PC del compañero.
+
 El login PERSONAL de VO (``cred.json``) nunca va en el paquete: cada uno lo
 escribe en el primer arranque (``login_crm.py``).
 
@@ -39,6 +43,7 @@ FICHEROS_COMPARTIDOS: tuple[str, ...] = (
     "cred_pro.json",
     "cred_ovoko.json",
     "cred_ovoko_web.json",        # login web de Ovoko (chats)
+    "cred_recambiofacil.json",    # login web de Recambiofacil (chats)
     "cred_ebay.json",             # API de eBay (seguimiento de envíos)
     "cred_gmail_cliente.json",    # cliente OAuth de Google Cloud (Cancelaciones)
     "cred_telegram.json",         # bot del grupo del almacén (Consultas almacén)
@@ -76,14 +81,28 @@ def _descifrar(paquete: bytes) -> bytes:
         raise PaqueteCredencialesError("El paquete de credenciales está dañado.") from e
 
 
+def plantilla_vacia(nombre: str) -> str | None:
+    """Los campos de la cuenta de «Contraseñas…» con ``nombre``, vacíos (None si no
+    hay cuenta con ese fichero)."""
+    from vo_tools.credenciales import CUENTAS
+    cuenta = next((c for c in CUENTAS if c.fichero == nombre), None)
+    if cuenta is None:
+        return None
+    return json.dumps({c.clave: "" for c in cuenta.campos}, ensure_ascii=False)
+
+
 def empaquetar(origen: Path | None = None, destino: Path | None = None,
                ficheros: tuple[str, ...] = FICHEROS_COMPARTIDOS) -> list[str]:
-    """Cifra los ficheros compartidos que existan en ``origen``. Devuelve sus nombres."""
+    """Cifra los ficheros compartidos que existan en ``origen`` (los que falten van
+    vacíos, ver ``plantilla_vacia``). Devuelve los nombres de los que existían."""
     origen = origen or appdata_dir()
     destino = destino or ruta_paquete()
     incluidos = {n: (origen / n).read_text(encoding="utf-8-sig")
                  for n in ficheros if (origen / n).is_file()}
-    contenido = {"version": datetime.now(timezone.utc).isoformat(), "ficheros": incluidos}
+    vacios = {n: p for n in ficheros if n not in incluidos
+              for p in (plantilla_vacia(n),) if p is not None}
+    contenido = {"version": datetime.now(timezone.utc).isoformat(),
+                 "ficheros": {**incluidos, **vacios}, "vacios": sorted(vacios)}
     destino.parent.mkdir(parents=True, exist_ok=True)
     destino.write_bytes(_cifrar(json.dumps(contenido, ensure_ascii=False).encode("utf-8")))
     return sorted(incluidos)
@@ -109,13 +128,14 @@ def restaurar(paquete: Path | None = None, destino: Path | None = None) -> list[
     anterior = marca.read_text(encoding="utf-8").strip() if marca.is_file() else ""
     mas_nuevo = version > anterior  # fechas ISO en UTC: el orden de texto es el temporal
 
+    vacios = set(contenido.get("vacios") or [])
     copiados: list[str] = []
     for nombre, texto in contenido.get("ficheros", {}).items():
         if nombre not in FICHEROS_COMPARTIDOS:
             continue  # nunca escribir otra cosa (p.ej. cred.json) desde el paquete
         ruta = destino / nombre
-        if ruta.exists() and not mas_nuevo:
-            continue
+        if ruta.exists() and (not mas_nuevo or nombre in vacios):
+            continue  # uno vacío nunca pisa el que ya tiene el compañero
         ruta.write_text(texto, encoding="utf-8")
         copiados.append(nombre)
     if mas_nuevo:
@@ -133,7 +153,14 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Paquete creado en {ruta_paquete()} con {len(incluidos)} credencial(es): "
           + ", ".join(incluidos))
     if faltan:
-        print("Aviso: faltan en este PC (no irán en el instalador): " + ", ".join(faltan))
+        sin_plantilla = [n for n in faltan if plantilla_vacia(n) is None]
+        vacios = [n for n in faltan if n not in sin_plantilla]
+        if vacios:
+            print("Aviso: faltan en este PC; irán VACÍAS (rellenar en «Contraseñas…»): "
+                  + ", ".join(vacios))
+        if sin_plantilla:
+            print("Aviso: faltan en este PC (no irán en el instalador): "
+                  + ", ".join(sin_plantilla))
     return 0
 
 

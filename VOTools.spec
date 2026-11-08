@@ -27,12 +27,14 @@ datas += datas_curl
 hiddenimports += imports_curl
 
 # Partes de Qt que la app no usa: el .exe pesa bastante menos sin ellas.
+# Qt WebEngine SÍ va (WhatsApp Web de «Chats», 08/11/2026) y con él lo que necesitan
+# sus DLL: Qt6WebEngineCore → Quick, Qml, Positioning, WebChannel; Qt6WebEngineWidgets
+# → QuickWidgets, PrintSupport. QtWebEngineQuick (QML) no hace falta.
 excludes = [
-    "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.QtWebEngineQuick",
-    "PySide6.QtQuick", "PySide6.QtQuickWidgets", "PySide6.QtQml",
+    "PySide6.QtWebEngineQuick",
     "PySide6.Qt3DCore", "PySide6.Qt3DRender", "PySide6.QtMultimedia",
     "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtPdf",
-    "PySide6.QtBluetooth", "PySide6.QtPositioning", "PySide6.QtSensors",
+    "PySide6.QtBluetooth", "PySide6.QtSensors",
     "tkinter", "pytest",
 ]
 
@@ -44,6 +46,22 @@ a = Analysis(
     hiddenimports=hiddenimports,
     excludes=excludes,
 )
+
+# Qt WebEngine trae ficheros que la app no usa (~130 MB): los de depuración, las
+# herramientas de desarrollador y las traducciones de Chromium a ~50 idiomas (se
+# dejan es, ca, en y fr; si falta el del PC, Chromium usa en-US).
+_IDIOMAS_WEB = ("es.pak", "ca.pak", "en-US.pak", "en-GB.pak", "fr.pak")
+
+
+def _sobra(destino: str) -> bool:
+    d = destino.replace("\\", "/")
+    if d.endswith((".debug.pak", ".debug.bin")) or "qtwebengine_devtools_resources" in d:
+        return True
+    return "/qtwebengine_locales/" in d and not d.endswith(_IDIOMAS_WEB)
+
+
+a.datas = [x for x in a.datas if not _sobra(x[0])]
+a.binaries = [x for x in a.binaries if not _sobra(x[0])]
 pyz = PYZ(a.pure)
 exe = EXE(
     pyz,

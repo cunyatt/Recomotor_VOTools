@@ -7,9 +7,8 @@ WebEngine): no se automatiza nada, se usa igual que en Chrome. La sesión
 (vincular el dispositivo con el QR) se guarda en
 ``%APPDATA%\\RecomotorAHK\\whatsapp_web\\`` para no tener que escanear cada vez.
 
-Ojo: ``VOTools.spec`` excluye hoy Qt WebEngine para que el .exe pese menos. El
-módulo «Chats» aún no va en el instalador; antes de repartirlo hay que quitar
-QtWebEngineCore/Widgets de ``excludes``.
+``VOTools.spec`` incluye Qt WebEngine (y las partes de Qt que necesita) desde que
+«Chats» va en el instalador (08/11/2026).
 """
 
 from __future__ import annotations
