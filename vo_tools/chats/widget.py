@@ -514,9 +514,8 @@ class ChatsWidget(QWidget):
         filtros.addWidget(self.f_estado)
         filtros.addWidget(self.f_equipo)
         filtros.addWidget(self.f_orden)
+        self.f_texto.setMinimumWidth(180)
         filtros.addWidget(self.f_texto, 1)
-        self.resumen = QLabel("", objectName="TextoSuave")
-        filtros.addWidget(self.resumen)
         blay.addLayout(filtros)
 
         self.info = InfoBar()
@@ -541,7 +540,16 @@ class ChatsWidget(QWidget):
         self.tabla.verticalHeader().setDefaultSectionSize(_DelegadoConversacion.ALTO)
         self.tabla.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.tabla.setMinimumWidth(200)
-        partir.addWidget(self.tabla)
+        # Recuento encima de la lista (no en la fila de filtros: con el de equipo a la
+        # vista dejaba el buscador en «Bus…»).
+        lista = QWidget()
+        llay = QVBoxLayout(lista)
+        llay.setContentsMargins(0, 0, 0, 0)
+        llay.setSpacing(4)
+        self.resumen = QLabel("", objectName="TextoSuave")
+        llay.addWidget(self.resumen)
+        llay.addWidget(self.tabla, 1)
+        partir.addWidget(lista)
 
         # --- Conversación (centro) ---
         centro = QWidget()
@@ -889,9 +897,9 @@ class ChatsWidget(QWidget):
             partes.append(f"<a href='tel:'>{ref}</a>" if telefono else ref)
         if conv.estado_plataforma:
             partes.append(html.escape(conv.estado_plataforma))
-        if conv.extra.get("asignado"):
-            equipo = f" ({conv.extra['equipo']})" if conv.extra.get("equipo") else ""
-            partes.append(html.escape(f"Asignado a {conv.extra['asignado']}{equipo}"))
+        # A quién está asignada ya lo dice el desplegable «Asignado a»; aquí, su equipo.
+        if conv.extra.get("asignado") and conv.extra.get("equipo"):
+            partes.append(html.escape(f"Equipo {conv.extra['equipo']}"))
         self.detalle.setText("  ·  ".join(partes))
         self._poner_asignar()
 
