@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from vo_tools import uso
 from vo_tools.ui import theme
 
 TONOS = ("ok", "aviso", "error", "info", "neutro")
@@ -44,6 +45,8 @@ class Button(QPushButton):
         super().__init__(texto, parent)
         self.setProperty("variante", variante)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        # Registro de uso (usuario 08/11/2026): qué botón se pulsa, nunca datos.
+        self.clicked.connect(lambda *_a: uso.registrar("boton", self.text()))
         if on_click:
             self.clicked.connect(on_click)
 

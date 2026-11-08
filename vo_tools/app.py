@@ -74,6 +74,10 @@ def _ruta_icono():
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     comprobar = "--comprobar" in argv
+    if comprobar:
+        # Verificar el .exe no es usar la app: ni registro de uso ni subida a Drive.
+        from src.ia.almacen import SIN_DATOS
+        os.environ[SIN_DATOS] = "1"
     _preparar_salida()
     _ajustar_windows()
 
@@ -101,6 +105,8 @@ def main(argv: list[str] | None = None) -> int:
     ventana = MainWindow()
     ventana.show()
     if not comprobar:
+        from vo_tools import uso
+        uso.registrar("inicio")
         # Pendientes de cada plataforma en segundo plano (solo lectura).
         QTimer.singleShot(0, ventana.consultar_pendientes)
     if comprobar:
@@ -120,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
         # Solo en el .exe: desde el código fuente se actualiza con git pull.
         QTimer.singleShot(2000, ventana.buscar_actualizaciones)
     codigo = app.exec()
+    if not comprobar:
+        from vo_tools import uso
+        uso.registrar("cierre")
     _cerrar_limpio(app, ventana)
     return codigo
 
