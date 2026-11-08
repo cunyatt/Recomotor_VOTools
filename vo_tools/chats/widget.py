@@ -69,6 +69,9 @@ RESPONDIDAS = "Respondidas"
 EQUIPO_TODOS = "Todos los equipos"
 SIN_ASIGNAR = "Sin asignar"
 EQUIPO_POR_DEFECTO = "Recambios"   # decisión del usuario 07/11/2026
+# Equipos de respond.io que salen en el filtro aunque no tengan conversaciones
+# asignadas todavía («Comercial», creado el 08/11/2026).
+EQUIPOS_RESPONDIO = ("Comercial", "Recambios")
 # Orden (pedido por el usuario 07/11/2026): por el último mensaje, recibido o enviado.
 ORDEN_PENDIENTES = "Pendientes primero"
 ORDEN_RECIENTES = "Más recientes primero"
@@ -629,8 +632,21 @@ class ChatsWidget(QWidget):
         self.caja_oferta.hide()
         xlay.addWidget(self.caja_oferta)
         xlay.addSpacing(4)
-        # respond.io: asignar a otra persona del equipo y cerrar (pedido 07/11/2026).
-        self.btn_asignar = Button("Asignar…", "secundario", lambda: self.pedir_agentes())
+        # respond.io: asignar con un desplegable (usuario 08/11/2026; antes un botón
+        # «Asignar…» que abría una ventana). Elegir a alguien pide confirmación.
+        self.caja_asignar = QWidget()
+        alay = QVBoxLayout(self.caja_asignar)
+        alay.setContentsMargins(0, 0, 0, 4)
+        alay.setSpacing(4)
+        alay.addWidget(QLabel("Asignado a", objectName="Etiqueta"))
+        self.cmb_asignar = QComboBox()
+        self.cmb_asignar.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.cmb_asignar.setMinimumContentsLength(12)
+        self.cmb_asignar.view().setMinimumWidth(240)
+        self.cmb_asignar.setMaxVisibleItems(14)
+        self.cmb_asignar.activated.connect(self._asignar_elegido)
+        alay.addWidget(self.cmb_asignar)
         self.btn_disponibilitat_rf = Button("🔍 Disponibilitat peça", "secundario",
                                             lambda: self.consultar_disponibilitat_rf())
         # Ecooparts: fotos del ERP de la pieza del anuncio, como adjuntos (07/11/2026).
@@ -638,8 +654,8 @@ class ChatsWidget(QWidget):
                                     lambda: self.adjuntar_fotos_erp())
         self.btn_cerrar = Button("Cerrar conversación", "secundario",
                                  lambda: self.cerrar_conversacion())
-        for btn in (self.btn_asignar, self.btn_disponibilitat_rf, self.btn_fotos_erp,
-                    self.btn_cerrar):
+        xlay.addWidget(self.caja_asignar)
+        for btn in (self.btn_disponibilitat_rf, self.btn_fotos_erp, self.btn_cerrar):
             xlay.addWidget(btn)
         xlay.addStretch(1)
         partir.addWidget(self.contexto)
@@ -738,7 +754,8 @@ class ChatsWidget(QWidget):
     def _poner_equipos(self, elegido: str) -> None:
         """Opciones del filtro de equipo: los que salen en las conversaciones (y el
         guardado, aunque ahora no tenga ninguna)."""
-        nombres = equipos(self.conversaciones)
+        nombres = sorted({*equipos(self.conversaciones), *EQUIPOS_RESPONDIO,
+                          *(eq for _id, _n, eq in (self._agentes or []) if eq)})
         if elegido not in (EQUIPO_TODOS, SIN_ASIGNAR, *nombres):
             nombres = sorted([*nombres, elegido])
         self.f_equipo.blockSignals(True)
@@ -876,6 +893,7 @@ class ChatsWidget(QWidget):
             equipo = f" ({conv.extra['equipo']})" if conv.extra.get("equipo") else ""
             partes.append(html.escape(f"Asignado a {conv.extra['asignado']}{equipo}"))
         self.detalle.setText("  ·  ".join(partes))
+        self._poner_asignar()
 
     def _enlace_cabecera(self, enlace: str) -> None:
         conv = self._conv_actual()
@@ -914,11 +932,8 @@ class ChatsWidget(QWidget):
         self._pintar_hilo(mensajes)
         if _conv is not None and _conv.extra.get("error_traduccion"):
             self.info.mostrar(f"Sin traducción: {_conv.extra['error_traduccion']}", "aviso")
-        if self._agentes is None and service.gestionable(self._conv_actual()):
-            # Nombres de los agentes para las menciones de los comentarios (una vez).
-            self._agentes = []
-            run_in_thread(service.agentes, "respondio", on_ok=self._agentes_cargados,
-                          on_error=lambda _e: setattr(self, "_agentes", None))
+        # Nombres de los agentes para las menciones y el desplegable de asignar (una vez).
+        self._cargar_agentes()
         self._botones()
 
     def _fallo_hilo(self, clave: str, exc: BaseException) -> None:
@@ -926,35 +941,58 @@ class ChatsWidget(QWidget):
             self.info.mostrar(describir_error(exc), "error")
 
     # --- Asignar / cerrar (respond.io) ----------------------------------------
-    def pedir_agentes(self) -> None:
+    def _poner_asignar(self) -> None:
+        """Opciones del desplegable, en el orden del menú de respond.io: el asignado
+        actual (o «Sin asignar»), «Desasignar», los agentes sin equipo y cada equipo
+        con su cabecera (no se puede elegir)."""
         conv = self._conv_actual()
-        if not service.gestionable(conv) or self._gestionando:
+        cmb = self.cmb_asignar
+        cmb.blockSignals(True)
+        cmb.clear()
+        if not service.gestionable(conv):
+            cmb.blockSignals(False)
             return
-        self._gestionando = True
-        self._botones()
-        run_in_thread(service.agentes, conv.plataforma,
-                      on_ok=lambda ags, k=conv.clave: self._elegir_agente(k, ags),
-                      on_error=self._fallo_gestion)
+        actual = str(conv.extra.get("asignado") or "")
+        if not actual:
+            cmb.addItem(SIN_ASIGNAR, (asignar.ACTUAL, None))
+        filas = asignar.filas(self._agentes or [], actual)
+        if actual and not self._agentes:
+            filas = [(asignar.ACTUAL, actual, None)]
+        for tipo, texto, agente in filas:
+            cmb.addItem(texto if tipo != asignar.AGENTE else f"   {texto}", (tipo, agente))
+            if tipo == asignar.EQUIPO:
+                item = cmb.model().item(cmb.count() - 1)
+                item.setEnabled(False)
+                fuente = item.font()
+                fuente.setBold(True)
+                item.setFont(fuente)
+        if not self._agentes:
+            cmb.addItem("Cargando agentes…", (asignar.EQUIPO, None))
+            cmb.model().item(cmb.count() - 1).setEnabled(False)
+            self._cargar_agentes()
+        cmb.setCurrentIndex(0)
+        cmb.blockSignals(False)
 
-    def _elegir_agente(self, clave: str, agentes: list[tuple[str, str, str]]) -> None:
-        self._gestionando = False
-        self._botones()
-        conv = self.cache.conversacion(clave)
-        if conv is None or clave != self.actual:
-            return
-        # Como el menú de respond.io (usuario 08/11/2026): buscador, actual, «Desasignar»,
-        # sin equipo y por equipos.
-        ok, agente = asignar.elegir_agente(self, conv.cliente,
-                                           str(conv.extra.get("asignado") or ""), agentes)
-        if not ok:
+    def _cargar_agentes(self) -> None:
+        if self._agentes is None and service.gestionable(self._conv_actual()):
+            self._agentes = []
+            run_in_thread(service.agentes, "respondio", on_ok=self._agentes_cargados,
+                          on_error=lambda _e: setattr(self, "_agentes", None))
+
+    def _asignar_elegido(self, indice: int) -> None:
+        conv = self._conv_actual()
+        tipo, agente = self.cmb_asignar.itemData(indice) or (asignar.ACTUAL, None)
+        if conv is None or self._gestionando or tipo not in (asignar.QUITAR, asignar.AGENTE):
+            self._poner_asignar()
             return
         texto = f"a {agente[1]}" if agente else "a nadie (quitar el asignado)"
         if not components.confirmar(self, "Asignar conversación",
                                     f"Se asignará {conv.cliente} {texto} en respond.io."):
+            self._poner_asignar()
             return
         self._gestionando = True
         self._botones()
-        run_in_thread(service.asignar, clave, agente, confirmado=True, cache=self.cache,
+        run_in_thread(service.asignar, conv.clave, agente, confirmado=True, cache=self.cache,
                       on_ok=lambda c: self._gestion_hecha(f"Asignada {texto}."),
                       on_error=self._fallo_gestion)
 
@@ -1004,6 +1042,7 @@ class ChatsWidget(QWidget):
 
     def _fallo_gestion(self, exc: BaseException) -> None:
         self._gestionando = False
+        self._poner_asignar()
         self._botones()
         self.info.mostrar(f"No se ha podido: {describir_error(exc)}", "error")
 
@@ -1063,8 +1102,8 @@ class ChatsWidget(QWidget):
         conv = self._conv_actual()
         gestionable = service.gestionable(conv)
         archivable = service.archivable(conv)
-        self.btn_asignar.setVisible(gestionable)
-        self.btn_asignar.setEnabled(gestionable and not self._gestionando)
+        self.caja_asignar.setVisible(gestionable)
+        self.cmb_asignar.setEnabled(gestionable and not self._gestionando)
         self.btn_cerrar.setVisible(gestionable or archivable)
         self.btn_cerrar.setEnabled((gestionable or archivable) and not self._gestionando)
         self.btn_cerrar.setText("Cerrar consulta" if conv and conv.plataforma == "opisto"
@@ -1232,6 +1271,8 @@ class ChatsWidget(QWidget):
         self._agentes = agentes
         self.nombres_agentes = {uid: nombre for uid, nombre, _ in agentes}
         self.respuesta.poner_nombres([nombre for _uid, nombre, _eq in agentes])
+        self._poner_equipos(self.f_equipo.currentText())
+        self._poner_asignar()
         if self.actual is not None:
             self._pintar_hilo(self.mensajes or self.cache.mensajes.get(self.actual, []),
                               al_final=self._seguir_final)

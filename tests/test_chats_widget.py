@@ -69,9 +69,9 @@ def test_html_de_adjuntos(tmp_path):
 def test_botones_de_gestion_solo_en_whatsapp(pantalla, monkeypatch):
     monkeypatch.setattr(w, "run_in_thread", lambda *a, **k: None)
     pantalla.tabla.selectRow(0)                     # respondio:2
-    assert not pantalla.btn_asignar.isHidden() and pantalla.btn_cerrar.isEnabled()
+    assert not pantalla.caja_asignar.isHidden() and pantalla.btn_cerrar.isEnabled()
     pantalla.tabla.selectRow(1)                     # ebay:4
-    assert pantalla.btn_asignar.isHidden() and pantalla.btn_cerrar.isHidden()
+    assert pantalla.caja_asignar.isHidden() and pantalla.btn_cerrar.isHidden()
 
 
 def test_adjuntar_imagenes_solo_en_ebay_y_se_envian(pantalla, monkeypatch, tmp_path):
@@ -212,7 +212,8 @@ def test_borrador_por_conversacion_y_enviar_sin_confirmacion(pantalla, monkeypat
     llamadas = []
     monkeypatch.setattr(w, "run_in_thread", lambda *a, **k: llamadas.append(a[0].__name__))
     pantalla.tabla.selectRow(0)
-    assert pantalla.actual == "respondio:2" and llamadas == ["cargar_hilo"]
+    # WhatsApp: también los agentes, para el desplegable «Asignado a» (una sola vez).
+    assert pantalla.actual == "respondio:2" and sorted(llamadas) == ["agentes", "cargar_hilo"]
     pantalla.respuesta.setPlainText("borrador para Ana")
     pantalla.tabla.selectRow(1)
     assert pantalla.respuesta.toPlainText() == ""
@@ -399,7 +400,7 @@ def test_ecooparts_como_ebay_y_archivar(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(w, "run_in_thread", lambda f, *a, **k: llamadas.append((f.__name__, a, k)))
     p.tabla.selectRow(0)
     assert p.btn_cerrar.text() == "Archivar" and not p.btn_cerrar.isHidden()
-    assert p.btn_asignar.isHidden()
+    assert p.caja_asignar.isHidden()
     monkeypatch.setattr(w.components, "confirmar", lambda *a: False)
     p.cerrar_conversacion()
     assert all(n != "cerrar" for n, *_ in llamadas)                  # dijo que no
@@ -604,7 +605,7 @@ def test_tres_columnas_acciones_en_el_panel_de_contexto(pantalla):
     medido a mano: en offscreen las letras no miden lo mismo que en Windows)."""
     p = pantalla
     assert p.caja_oferta.isHidden()                       # sin negociación, sin caja
-    for b in (p.btn_asignar, p.btn_cerrar, p.btn_aceptar_oferta, p.btn_rechazar_oferta,
+    for b in (p.cmb_asignar, p.btn_cerrar, p.btn_aceptar_oferta, p.btn_rechazar_oferta,
               p.btn_contraoferta, p.btn_disponibilitat_rf, p.btn_fotos_erp):
         assert p.contexto.isAncestorOf(b)
     for b in (p.btn_enviar, p.btn_adjuntar, p.chk_comentario, p.chk_traducir):
@@ -615,3 +616,28 @@ def test_tres_columnas_acciones_en_el_panel_de_contexto(pantalla):
     p._negociacion_id = "n1"
     p._botones()
     assert not p.caja_oferta.isHidden()
+
+
+def test_asignar_con_desplegable_y_equipo_comercial(pantalla, monkeypatch):
+    """Usuario 08/11/2026: «Asignado a» es un desplegable (antes «Asignar…» abría una
+    ventana) y el equipo «Comercial» sale en el filtro aunque no tenga conversaciones."""
+    llamadas = []
+    monkeypatch.setattr(w, "run_in_thread", lambda f, *a, **k: llamadas.append((f.__name__, a)))
+    p = pantalla
+    p.tabla.selectRow(0)                                       # respondio:2, sin asignar
+    p._agentes_cargados([("8", "Ana Puig", ""), ("9", "Joan", "Comercial"),
+                         ("7", "Gerard Palau", "Recambios")])
+    cmb = p.cmb_asignar
+    textos = [cmb.itemText(i).strip() for i in range(cmb.count())]
+    assert textos == ["Sin asignar", "Ana Puig", "Comercial", "Joan", "Recambios", "Gerard Palau"]
+    assert not cmb.model().item(2).isEnabled()                 # cabecera de equipo
+    assert "Comercial" in [p.f_equipo.itemText(i) for i in range(p.f_equipo.count())]
+
+    monkeypatch.setattr(w.components, "confirmar", lambda *a: False)
+    cmb.setCurrentIndex(3)
+    cmb.activated.emit(3)                                      # Joan, pero dice que no
+    assert all(n != "asignar" for n, _a in llamadas) and cmb.currentIndex() == 0
+
+    monkeypatch.setattr(w.components, "confirmar", lambda *a: True)
+    cmb.activated.emit(3)
+    assert ("asignar", ("respondio:2", ("9", "Joan", "Comercial"))) in llamadas
