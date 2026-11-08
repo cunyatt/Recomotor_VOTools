@@ -228,3 +228,14 @@ def test_desactivado_no_registra_ni_recopila(monkeypatch):
     assert service.recopilar_ejemplos(_conv(), mensajes) == 0
     assert almacen.almacen().leer(almacen.USO) == [] == almacen.almacen().leer(almacen.EJEMPLOS)
     assert drive_datos.sincronizar_ahora() == 0
+
+
+def test_los_mensajes_del_bot_de_respondio_no_son_ejemplo_ni_contexto():
+    conv = _conv(plataforma="respondio", cliente="Ana", referencia="+34 600 000 000", extra={})
+    mensajes = [_m(1, ENTRANTE, "Hola", 0),
+                _m(2, SALIENTE, "🤖: Gracias por escribirnos. Elige una opción: [🔴 Otros]", 1),
+                _m(3, ENTRANTE, "Busco un motor", 2),
+                _m(4, SALIENTE, "¿Me indicas la referencia?", 3, autor="Marc")]
+    (e,) = ejemplos.construir(conv, mensajes)
+    assert e["id"] == "respondio:+34 600 000 000:m4" or e["id"].endswith(":m4")
+    assert [f["texto"] for f in e["conversacion"]] == ["Hola", "Busco un motor"]

@@ -14,8 +14,9 @@ mensajes de antes como contexto. Formato propio y neutro (una línea JSON):
 otro idioma; lo que escribimos nosotros antes de traducirlo). ``texto_original`` /
 ``texto_enviado`` solo salen si son distintos. Todo pasa por ``anonimizar`` antes.
 
-Los comentarios internos, los mensajes vacíos (solo un adjunto) y las respuestas sin
-ningún mensaje del cliente delante no son ejemplos.
+Los comentarios internos, los mensajes del bot de respond.io («🤖: …»), los vacíos
+(solo un adjunto) y las respuestas sin ningún mensaje del cliente delante no son
+ejemplos.
 """
 
 from __future__ import annotations
@@ -42,6 +43,15 @@ def _en_castellano(m: Mensaje) -> str:
     return (m.traduccion or m.texto or "").strip()
 
 
+# Mensajes automáticos del bot de respond.io («🤖: Gracias por escribirnos…», menús):
+# no los escribe nadie del equipo, así que ni son respuesta ni contexto útil.
+_BOT = "🤖"
+
+
+def _es_bot(m: Mensaje) -> bool:
+    return m.texto.lstrip().startswith(_BOT) or (m.traduccion or "").lstrip().startswith(_BOT)
+
+
 def construir(conv: Conversacion, mensajes: list[Mensaje],
               agentes: list[str] | None = None) -> list[dict[str, Any]]:
     clientes = [conv.cliente]
@@ -55,7 +65,7 @@ def construir(conv: Conversacion, mensajes: list[Mensaje],
     def limpio(texto: str) -> str:
         return anonimizar(texto, clientes, nombres_agentes)
 
-    hablados = [m for m in mensajes if m.direccion in (ENTRANTE, SALIENTE)]
+    hablados = [m for m in mensajes if m.direccion in (ENTRANTE, SALIENTE) and not _es_bot(m)]
     referencia = "" if conv.plataforma == "respondio" else limpio(conv.referencia)
     contexto = {k: v for k, v in (("id_pieza", _id_pieza(conv)),
                                   ("referencia", referencia)) if v}
