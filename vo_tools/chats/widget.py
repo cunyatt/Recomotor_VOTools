@@ -113,13 +113,17 @@ def ordenar_por(convs: list[Conversacion], orden: str) -> list[Conversacion]:
                   reverse=orden != ORDEN_ANTIGUOS)
 
 
-SOLO_PENDIENTES = ("ebay", "ecooparts", "ovoko", "recambiofacil", "opisto", "francecasse")
+# WhatsApp (respond.io) también desde el 08/11/2026 (usuario): «quan un ja l'has
+# contestat que desapareixi i que no torni a entrar fins que tinguem resposta».
+SOLO_PENDIENTES = ("ebay", "ecooparts", "ovoko", "recambiofacil", "opisto", "francecasse",
+                   "respondio")
 
 
 def oculta(c: Conversacion, mantener: str | None = None) -> bool:
-    """eBay y Ecooparts: las ya respondidas desaparecen (decisión del usuario
-    07/11/2026); si el cliente vuelve a escribir, vuelve a salir como pendiente. La
-    que está abierta (``mantener``) se queda hasta cambiar de conversación."""
+    """Las ya respondidas desaparecen (decisión del usuario 07/11/2026; todas las
+    plataformas desde el 08/11/2026); si el cliente vuelve a escribir, vuelve a salir
+    como pendiente. La que está abierta (``mantener``) se queda hasta cambiar de
+    conversación. Un comentario interno no cuenta como respuesta."""
     return c.plataforma in SOLO_PENDIENTES and not c.pendiente and c.clave != mantener
 
 

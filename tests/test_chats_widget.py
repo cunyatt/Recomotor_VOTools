@@ -24,18 +24,22 @@ CONVS = [_c("ebay", "1", 1, SALIENTE, "Hans"), _c("respondio", "2", 2, ENTRANTE,
 
 
 def test_filtrar_por_plataforma_estado_y_texto():
-    # eBay «1» está respondida: no sale (solo pendientes en eBay).
-    assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS)] == ["2", "4", "3"]
+    # Las respondidas («1» de eBay, «3» de WhatsApp) no salen salvo la abierta.
+    assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS)] == ["2", "4"]
     assert [c.id_externo for c in w.filtrar(CONVS, "eBay", w.TODAS)] == ["4"]
     assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.PENDIENTES)] == ["2", "4"]
-    assert [c.id_externo for c in w.filtrar(CONVS, "WhatsApp", w.RESPONDIDAS)] == ["3"]
-    assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS, "ENVÍO")] == ["3"]
+    assert [c.id_externo for c in w.filtrar(CONVS, "WhatsApp", w.RESPONDIDAS,
+                                            mantener="respondio:3")] == ["3"]
+    assert [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS, "ENVÍO",
+                                            mantener="respondio:3")] == ["3"]
 
 
 def test_ebay_respondida_desaparece_salvo_la_abierta():
     assert [c.id_externo for c in w.filtrar(CONVS, "eBay", w.TODAS, mantener="ebay:1")] == [
         "4", "1"]
-    assert w.oculta(CONVS[0]) and not w.oculta(CONVS[2])   # WhatsApp respondida: se ve
+    # WhatsApp también (usuario 08/11/2026): respondida = fuera, salvo la abierta.
+    assert w.oculta(CONVS[0]) and w.oculta(CONVS[2])
+    assert not w.oculta(CONVS[2], mantener="respondio:3")
 
 
 @pytest.fixture(autouse=True)
@@ -157,9 +161,9 @@ def _conv_equipo(id_, minutos, direccion, equipo="", asignado="", plat="respondi
 def test_orden_por_ultimo_mensaje_en_los_dos_sentidos():
     ids = lambda o: [c.id_externo for c in w.filtrar(CONVS, w.TODAS, w.TODAS, orden=o,
                                                      mantener="ebay:1")]
-    assert ids(w.ORDEN_RECIENTES) == ["3", "2", "1", "4"]
-    assert ids(w.ORDEN_ANTIGUOS) == ["4", "1", "2", "3"]
-    assert ids(w.ORDEN_PENDIENTES) == ["2", "4", "3", "1"]
+    assert ids(w.ORDEN_RECIENTES) == ["2", "1", "4"]
+    assert ids(w.ORDEN_ANTIGUOS) == ["4", "1", "2"]
+    assert ids(w.ORDEN_PENDIENTES) == ["2", "4", "1"]
 
 
 def test_filtro_de_equipo_solo_afecta_a_whatsapp():
@@ -196,9 +200,9 @@ def test_equipo_y_orden_se_recuerdan(qapp, tmp_path):
 
 
 def test_pantalla_pinta_pendientes_primero_y_resumen(pantalla):
-    assert pantalla.tabla.rowCount() == 3            # la de eBay respondida no sale
+    assert pantalla.tabla.rowCount() == 2            # las respondidas no salen
     assert pantalla.tabla.clave_de_fila(0) == "respondio:2"
-    assert pantalla.resumen.text() == "2 pendiente(s) · 3 en total"
+    assert pantalla.resumen.text() == "2 pendiente(s) · 2 en total"
     pantalla.f_estado.setCurrentText(w.PENDIENTES)
     assert pantalla.tabla.rowCount() == 2
     assert not pantalla.timer.isActive()
@@ -582,7 +586,12 @@ def test_whatsapp_contestado_baja_al_final(qapp, tmp_path, monkeypatch):
     assert [p.tabla.clave_de_fila(r) for r in range(3)] == [
         "respondio:1", "respondio:2", "respondio:3"]
     conv = cache.conversacion("respondio:1")
+    p.actual = "respondio:1"                          # se contesta la abierta
     conv.fecha_ultimo, conv.ultima_direccion = T0 + timedelta(hours=1), SALIENTE   # contestada
     p._enviado("respondio:1", Mensaje("x", SALIENTE, "ok", conv.fecha_ultimo))
     assert p.tabla.clave_de_fila(2) == "respondio:1"
+    p.actual = "respondio:2"                          # al pasar a otra, desaparece
+    p._pintar_lista()
+    assert p.tabla.rowCount() == 2 and "respondio:1" not in [
+        p.tabla.clave_de_fila(r) for r in range(2)]
     p.close()
