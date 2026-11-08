@@ -52,7 +52,7 @@ from src.chats.modelo import (
     ordenar,
 )
 from vo_tools import APP_NOMBRE
-from vo_tools.chats import service
+from vo_tools.chats import asignar, service
 from vo_tools.errores import describir_error
 from vo_tools.ui import components, theme
 from vo_tools.ui.components import Button, DataTable, InfoBar, cabecera_modulo
@@ -832,16 +832,12 @@ class ChatsWidget(QWidget):
         conv = self.cache.conversacion(clave)
         if conv is None or clave != self.actual:
             return
-        opciones = [f"{eq} · {nombre}" if eq else nombre for _, nombre, eq in agentes]
-        opciones.append(SIN_ASIGNAR)
-        elegido, ok = QInputDialog.getItem(
-            self, "Asignar conversación",
-            f"¿A quién se asigna {conv.cliente}?"
-            + (f"\n(ahora: {conv.extra['asignado']})" if conv.extra.get("asignado") else ""),
-            opciones, 0, False)
+        # Como el menú de respond.io (usuario 08/11/2026): buscador, actual, «Desasignar»,
+        # sin equipo y por equipos.
+        ok, agente = asignar.elegir_agente(self, conv.cliente,
+                                           str(conv.extra.get("asignado") or ""), agentes)
         if not ok:
             return
-        agente = None if elegido == SIN_ASIGNAR else agentes[opciones.index(elegido)]
         texto = f"a {agente[1]}" if agente else "a nadie (quitar el asignado)"
         if not components.confirmar(self, "Asignar conversación",
                                     f"Se asignará {conv.cliente} {texto} en respond.io."):

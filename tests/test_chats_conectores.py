@@ -219,8 +219,9 @@ def test_respondio_asignar_y_cerrar():
         con.asignar(cli, conv, "7")
         con.asignar(cli, conv, None)
         con.cerrar(cli, conv)
-    assert agentes[0] == ("7", "Gerard Palau", "Atención Cliente VO")   # con equipo primero
-    assert agentes[-1] == ("8", "Sin Equipo", "")
+    # Como el menú de respond.io: sin equipo primero; los agentes IA (rol «agent» sin
+    # equipo) no salen.
+    assert agentes == [("8", "Sin Equipo", ""), ("7", "Gerard Palau", "Atención Cliente VO")]
     escrituras = [(p, b) for (met, p, _q, b) in vistos if met == "POST"]
     assert escrituras == [
         ("/v2/contact/id:560076424/conversation/assignee", {"assignee": 7}),
@@ -483,7 +484,9 @@ def _rio_handler(vistos, contactos=(), canales=None, mensajes=(), estados=None):
             return httpx.Response(200, json={"items": [
                 {"id": 7, "firstName": "Gerard", "lastName": "Palau",
                  "team": {"id": 1, "name": "Atención Cliente VO"}},
-                {"id": 8, "firstName": "Sin", "lastName": "Equipo", "team": None}]})
+                {"id": 8, "firstName": "Sin", "lastName": "Equipo", "team": None},
+                {"id": 9, "firstName": "Clasificador", "lastName": "IA", "role": "agent",
+                 "team": None}]})
         if p.endswith("/message"):
             return httpx.Response(200, json={"messageId": 555})
         if p.endswith("/conversation/assignee") or p.endswith("/conversation/status"):
