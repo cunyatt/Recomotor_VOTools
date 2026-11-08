@@ -595,3 +595,23 @@ def test_whatsapp_contestado_baja_al_final(qapp, tmp_path, monkeypatch):
     assert p.tabla.rowCount() == 2 and "respondio:1" not in [
         p.tabla.clave_de_fila(r) for r in range(2)]
     p.close()
+
+
+def test_tres_columnas_acciones_en_el_panel_de_contexto(pantalla):
+    """Propuesta B (usuario 08/11/2026): las acciones van en el panel de la derecha y
+    bajo la caja solo queda lo de escribir. Antes iban todas en una fila y, con una
+    oferta de eBay a la vista, la ventana pedía ~1750 px de ancho (ahora ~1250 px;
+    medido a mano: en offscreen las letras no miden lo mismo que en Windows)."""
+    p = pantalla
+    assert p.caja_oferta.isHidden()                       # sin negociación, sin caja
+    for b in (p.btn_asignar, p.btn_cerrar, p.btn_aceptar_oferta, p.btn_rechazar_oferta,
+              p.btn_contraoferta, p.btn_disponibilitat_rf, p.btn_fotos_erp):
+        assert p.contexto.isAncestorOf(b)
+    for b in (p.btn_enviar, p.btn_adjuntar, p.chk_comentario, p.chk_traducir):
+        assert not p.contexto.isAncestorOf(b)
+    assert p.contexto.isAncestorOf(p.detalle)
+    # Lista estrecha: solo la columna del cliente, en dos líneas pintadas a mano.
+    assert [c for c in range(p.tabla.columnCount()) if not p.tabla.isColumnHidden(c)] == [1]
+    p._negociacion_id = "n1"
+    p._botones()
+    assert not p.caja_oferta.isHidden()
