@@ -159,7 +159,7 @@ def test_sincronizar_crea_carpetas_sube_nuevos_y_solo_lo_que_crece(tmp_path):
     falso = _DriveFalso()
     with httpx.Client(transport=httpx.MockTransport(falso)) as cli:
         assert drive_datos.sincronizar(cli, lambda _c: "tok", a) == 2
-        assert set(falso.carpetas) == {"VOTools-datos", "ejemplos", "uso"}
+        assert set(falso.carpetas) == {"VOTools_Memory", "ejemplos", "uso"}
         falso.peticiones.clear()
         assert drive_datos.sincronizar(cli, lambda _c: "tok", a) == 0      # nada nuevo
         assert falso.peticiones == []

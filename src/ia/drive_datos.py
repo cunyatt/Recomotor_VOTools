@@ -1,9 +1,12 @@
-"""Sube a Google Drive los datos para la IA (``almacen``): carpeta ``VOTools-datos``
+"""Sube a Google Drive los datos para la IA (``almacen``): carpeta ``VOTools_Memory``
 con ``ejemplos/`` y ``uso/`` dentro, un fichero por día y por PC.
 
 Mismo OAuth que Gmail y los adjuntos de Chats (``src.correo.gmail``, ámbito
 ``drive.file``: VOTools solo ve lo que crea él). Todos los PCs entran con la misma
 cuenta de Google (usuario 08/11/2026), así que todos ven la misma carpeta.
+La carpeta (``VOTools_Memory``, nombre del usuario 08/11/2026) la crea VOTools la
+primera vez: una creada a mano en Drive NO la ve (``drive.file``) y acabaría habiendo
+dos con el mismo nombre.
 
 Drive API v3:
 - Buscar carpeta: ``GET /drive/v3/files?q=name='…' and mimeType='…folder' and
@@ -27,7 +30,7 @@ from src.ia.almacen import TIPOS, Almacen, almacen as almacen_app
 
 API = "https://www.googleapis.com/drive/v3"
 SUBIDA = "https://www.googleapis.com/upload/drive/v3/files"
-CARPETA_RAIZ = "VOTools-datos"
+CARPETA_RAIZ = "VOTools_Memory"
 _CARPETA_MIME = "application/vnd.google-apps.folder"
 REGISTRO = "drive_subidos.json"
 _TIMEOUT = 60.0
