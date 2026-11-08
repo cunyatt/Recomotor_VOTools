@@ -69,9 +69,12 @@ EQUIPO_POR_DEFECTO = "Recambios"   # decisión del usuario 07/11/2026
 ORDEN_PENDIENTES = "Pendientes primero"
 ORDEN_RECIENTES = "Más recientes primero"
 ORDEN_ANTIGUOS = "Más antiguos primero"
-ORDENES = (ORDEN_RECIENTES, ORDEN_ANTIGUOS, ORDEN_PENDIENTES)
+ORDENES = (ORDEN_ANTIGUOS, ORDEN_RECIENTES, ORDEN_PENDIENTES)
+ORDEN_POR_DEFECTO = ORDEN_ANTIGUOS   # usuario 08/11/2026: lo contestado baja al final
 _CLAVE_EQUIPO = "chats/equipo"
-_CLAVE_ORDEN = "chats/orden"
+# Clave nueva: la anterior ya guardaba «Más recientes primero» en todos los PC al
+# tocar cualquier filtro, y así el nuevo orden por defecto llega a todos una vez.
+_CLAVE_ORDEN = "chats/orden_v2"
 _NOMBRE_PLATAFORMA = {"respondio": "WhatsApp", "ebay": "eBay", "ecooparts": "Ecooparts",
                       "ovoko": "Ovoko", "recambiofacil": "Recambiofacil",
                       "opisto": "Opisto"}
@@ -417,12 +420,13 @@ class ChatsWidget(QWidget):
         self.f_estado = QComboBox()
         self.f_estado.addItems([TODAS, PENDIENTES, RESPONDIDAS])
         self.f_equipo = QComboBox()
-        self.f_equipo.setToolTip("Equipo de respond.io del agente asignado (eBay se ve siempre)")
+        self.f_equipo.setToolTip("Equipo de respond.io del agente asignado (solo con "
+                                 "«WhatsApp» elegido en plataforma)")
         self._poner_equipos(str(self.ajustes.value(_CLAVE_EQUIPO, EQUIPO_POR_DEFECTO)))
         self.f_orden = QComboBox()
         self.f_orden.addItems(ORDENES)
-        guardado = str(self.ajustes.value(_CLAVE_ORDEN, ORDEN_RECIENTES))
-        self.f_orden.setCurrentText(guardado if guardado in ORDENES else ORDEN_RECIENTES)
+        guardado = str(self.ajustes.value(_CLAVE_ORDEN, ORDEN_POR_DEFECTO))
+        self.f_orden.setCurrentText(guardado if guardado in ORDENES else ORDEN_POR_DEFECTO)
         self.f_texto = QLineEdit()
         self.f_texto.setPlaceholderText("Buscar cliente, teléfono, anuncio o texto")
         for w in (self.f_plataforma, self.f_estado, self.f_equipo, self.f_orden):
@@ -468,6 +472,13 @@ class ChatsWidget(QWidget):
         # Imágenes: visor de VOTools (usuario 08/11/2026); lo demás, con su programa.
         self.hilo.setOpenLinks(False)
         self.hilo.anchorClicked.connect(self._clic_hilo)
+        # Al abrir o al llegar mensajes, abajo del todo (lo último). Las miniaturas
+        # alargan el hilo después de pintarlo: mientras no se toque la barra, se sigue
+        # al final (usuario 08/11/2026: abría arriba del todo).
+        self._seguir_final = False
+        barra = self.hilo.verticalScrollBar()
+        barra.rangeChanged.connect(self._rango_hilo)
+        barra.actionTriggered.connect(self._barra_tocada)
         dlay.addWidget(self.hilo, 1)
         self.respuesta = CajaRespuesta(lambda: self.enviar())
         self.respuesta.setPlaceholderText("Escribe la respuesta. Intro envía; "
@@ -570,6 +581,22 @@ class ChatsWidget(QWidget):
             self.pestanas.setCurrentIndex(2)
         return self.presupuestos
 
+    def _pintar_hilo(self, mensajes: list[Mensaje], al_final: bool = True) -> None:
+        barra = self.hilo.verticalScrollBar()
+        posicion = barra.value()
+        self._seguir_final = al_final
+        self.hilo.setHtml(html_hilo(mensajes, self.nombres_agentes))
+        barra.setValue(barra.maximum() if al_final else posicion)
+        if al_final:
+            QTimer.singleShot(0, lambda: self._rango_hilo(0, barra.maximum()))
+
+    def _rango_hilo(self, _minimo: int, maximo: int) -> None:
+        if self._seguir_final:
+            self.hilo.verticalScrollBar().setValue(maximo)
+
+    def _barra_tocada(self, _accion: int) -> None:
+        self._seguir_final = False        # quien atiende sube a leer: no se le mueve
+
     def imagenes_hilo(self) -> list:
         """Adjuntos de imagen del hilo ya descargados (los que se ven en miniatura)."""
         return [a for m in self.mensajes for a in m.adjuntos
@@ -599,8 +626,8 @@ class ChatsWidget(QWidget):
         if self.pieza is not None:
             self.pieza.al_cambiar_tema()
         if self.actual is not None:
-            self.hilo.setHtml(html_hilo(self.mensajes or self.cache.mensajes.get(
-                self.actual, []), self.nombres_agentes))
+            self._pintar_hilo(self.mensajes or self.cache.mensajes.get(self.actual, []),
+                              al_final=self._seguir_final)
 
     # --- Lista ----------------------------------------------------------------
     def _poner_equipos(self, elegido: str) -> None:
@@ -620,10 +647,17 @@ class ChatsWidget(QWidget):
         self.ajustes.setValue(_CLAVE_ORDEN, self.f_orden.currentText())
         self._pintar_lista()
 
+    def equipo_activo(self) -> str:
+        """El filtro de equipo solo cuenta con «WhatsApp» elegido (usuario 08/11/2026);
+        con las demás plataformas o «Todas» se ven todos los equipos."""
+        solo_whatsapp = self.f_plataforma.currentText() == nombre_plataforma("respondio")
+        self.f_equipo.setEnabled(solo_whatsapp)
+        return self.f_equipo.currentText() if solo_whatsapp else EQUIPO_TODOS
+
     def _pintar_lista(self) -> None:
         self.visibles = filtrar(self.conversaciones, self.f_plataforma.currentText(),
                                 self.f_estado.currentText(), self.f_texto.text(),
-                                self.f_equipo.currentText(), self.f_orden.currentText(),
+                                self.equipo_activo(), self.f_orden.currentText(),
                                 mantener=self.actual)
         filas = [fila(c) for c in self.visibles]
         self.tabla.blockSignals(True)
@@ -702,7 +736,10 @@ class ChatsWidget(QWidget):
             return
         self._pintar_cabecera(conv)
         guardados = self.cache.mensajes.get(conv.clave, [])
-        self.hilo.setHtml(html_hilo(guardados, self.nombres_agentes) if guardados else "Cargando mensajes…")
+        if guardados:
+            self._pintar_hilo(guardados)
+        else:
+            self.hilo.setHtml("Cargando mensajes…")
         self._botones()
         run_in_thread(service.cargar_hilo, conv.clave, self.cache,
                       on_ok=lambda r, k=conv.clave: self._hilo_cargado(k, r),
@@ -764,8 +801,7 @@ class ChatsWidget(QWidget):
         self.mensajes = mensajes
         self.visto_hasta = service.ultimo_id(mensajes)
         self._negociacion_id = service.oferta_activa(_conv, mensajes)
-        self.hilo.setHtml(html_hilo(mensajes, self.nombres_agentes))
-        self.hilo.verticalScrollBar().setValue(self.hilo.verticalScrollBar().maximum())
+        self._pintar_hilo(mensajes)
         if _conv is not None and _conv.extra.get("error_traduccion"):
             self.info.mostrar(f"Sin traducción: {_conv.extra['error_traduccion']}", "aviso")
         if self._agentes is None and service.gestionable(self._conv_actual()):
@@ -1090,8 +1126,8 @@ class ChatsWidget(QWidget):
         self.nombres_agentes = {uid: nombre for uid, nombre, _ in agentes}
         self.respuesta.poner_nombres([nombre for _uid, nombre, _eq in agentes])
         if self.actual is not None:
-            self.hilo.setHtml(html_hilo(self.mensajes or self.cache.mensajes.get(
-                self.actual, []), self.nombres_agentes))
+            self._pintar_hilo(self.mensajes or self.cache.mensajes.get(self.actual, []),
+                              al_final=self._seguir_final)
 
     def _comentar(self, conv: Conversacion, texto: str) -> None:
         self._enviando = True
@@ -1110,8 +1146,7 @@ class ChatsWidget(QWidget):
             self.respuesta.clear()
             self.respuesta.blockSignals(False)
             self.mensajes = self.cache.mensajes.get(clave, [])
-            self.hilo.setHtml(html_hilo(self.mensajes, self.nombres_agentes))
-            self.hilo.verticalScrollBar().setValue(self.hilo.verticalScrollBar().maximum())
+            self._pintar_hilo(self.mensajes)
         self._botones()
         self.info.mostrar("Comentario añadido.", "ok")
 
@@ -1165,7 +1200,7 @@ class ChatsWidget(QWidget):
             self.respuesta.blockSignals(False)
             self.mensajes = self.cache.mensajes.get(clave, [])
             self.visto_hasta = service.ultimo_id(self.mensajes)
-            self.hilo.setHtml(html_hilo(self.mensajes, self.nombres_agentes))
+            self._pintar_hilo(self.mensajes)
         self._pintar_lista()
         self._botones()
         self.info.mostrar("Mensaje enviado.", "ok")
@@ -1175,7 +1210,7 @@ class ChatsWidget(QWidget):
         self._botones()
         if isinstance(exc, service.YaRespondidaError) and clave == self.actual:
             self.mensajes = self.cache.mensajes.get(clave, [])
-            self.hilo.setHtml(html_hilo(self.mensajes, self.nombres_agentes))
+            self._pintar_hilo(self.mensajes)
             if components.confirmar(self, "Ya han respondido",
                                     f"{exc}\n\n¿Enviar tu mensaje igualmente?"):
                 self.visto_hasta = service.ultimo_id(self.mensajes)

@@ -142,7 +142,7 @@ def pantalla(qapp, tmp_path):
     cache = ch.CacheChats(tmp_path / ch.FICHERO)
     cache.poner_conversaciones(copy.deepcopy(CONVS))   # cada prueba, sus propias copias
     p = w.ChatsWidget(cache=cache, auto=False,
-                      ajustes=_ajustes(tmp_path, orden=w.ORDEN_PENDIENTES,
+                      ajustes=_ajustes(tmp_path, orden_v2=w.ORDEN_PENDIENTES,
                                        equipo=w.EQUIPO_TODOS))
     yield p
     p.close()
@@ -181,15 +181,17 @@ def test_equipo_y_orden_se_recuerdan(qapp, tmp_path):
     cache.poner_conversaciones(convs)
     ajustes = _ajustes(tmp_path)
     p = w.ChatsWidget(cache=cache, auto=False, ajustes=ajustes)
-    assert p.f_orden.currentText() == w.ORDEN_RECIENTES      # por defecto
+    assert p.f_orden.currentText() == w.ORDEN_ANTIGUOS       # por defecto: viejo → nuevo
     assert p.f_equipo.currentText() == "Recambios"           # por defecto
-    p.f_equipo.setCurrentText("Recambios")
-    p.f_orden.setCurrentText(w.ORDEN_ANTIGUOS)
-    assert p.tabla.rowCount() == 1
+    # Con «Todas» el equipo no cuenta (y está apagado); solo con «WhatsApp».
+    assert p.tabla.rowCount() == 2 and not p.f_equipo.isEnabled()
+    p.f_plataforma.setCurrentText(w.nombre_plataforma("respondio"))
+    assert p.tabla.rowCount() == 1 and p.f_equipo.isEnabled()
+    p.f_orden.setCurrentText(w.ORDEN_RECIENTES)
     p.close()
     otra = w.ChatsWidget(cache=cache, auto=False, ajustes=ajustes)
     assert otra.f_equipo.currentText() == "Recambios"
-    assert otra.f_orden.currentText() == w.ORDEN_ANTIGUOS and otra.tabla.rowCount() == 1
+    assert otra.f_orden.currentText() == w.ORDEN_RECIENTES
     otra.close()
 
 
@@ -360,7 +362,7 @@ def test_ecooparts_fotos_del_erp_se_adjuntan(qapp, tmp_path, monkeypatch):
     pedido.referencia = "EP11965062659"
     cache.poner_conversaciones([anuncio, pedido])
     p = w.ChatsWidget(cache=cache, auto=False, ajustes=_ajustes(
-        tmp_path, orden=w.ORDEN_PENDIENTES, equipo=w.EQUIPO_TODOS))
+        tmp_path, orden_v2=w.ORDEN_PENDIENTES, equipo=w.EQUIPO_TODOS))
     llamadas = []
     monkeypatch.setattr(w, "run_in_thread", lambda f, *a, **k: llamadas.append((f.__name__, a, k)))
     p.tabla.selectRow(0)                                             # el anuncio (más nuevo)
@@ -387,7 +389,7 @@ def test_ecooparts_como_ebay_y_archivar(qapp, tmp_path, monkeypatch):
     cache = ch.CacheChats(tmp_path / ch.FICHERO)
     cache.poner_conversaciones([respondida, pendiente])
     p = w.ChatsWidget(cache=cache, auto=False, ajustes=_ajustes(
-        tmp_path, orden=w.ORDEN_PENDIENTES, equipo=w.EQUIPO_TODOS))
+        tmp_path, orden_v2=w.ORDEN_PENDIENTES, equipo=w.EQUIPO_TODOS))
     assert p.tabla.rowCount() == 1                                   # la respondida no sale
     llamadas = []
     monkeypatch.setattr(w, "run_in_thread", lambda f, *a, **k: llamadas.append((f.__name__, a, k)))
@@ -503,3 +505,41 @@ def test_el_chat_abre_las_imagenes_en_el_visor_y_lo_demas_fuera(pantalla, monkey
     assert abiertos == [([uno, dos], 1)]
     pantalla._clic_hilo(QUrl("https://x/f.pdf"))
     assert externos == [QUrl("https://x/f.pdf")]
+
+
+def test_al_abrir_una_conversacion_se_ve_lo_ultimo(pantalla, monkeypatch):
+    """Usuario 08/11/2026: abría arriba del todo; tiene que estar abajo del todo."""
+    monkeypatch.setattr(w, "run_in_thread", lambda *a, **k: None)
+    pantalla.resize(900, 500)
+    pantalla.show()
+    largos = [Mensaje(str(i), ENTRANTE if i % 2 else SALIENTE, f"mensaje {i} " * 30,
+                      T0 + timedelta(minutes=i)) for i in range(60)]
+    pantalla.cache.mensajes["respondio:2"] = largos
+    fila = next(r for r in range(pantalla.tabla.rowCount())
+                if pantalla.tabla.clave_de_fila(r) == "respondio:2")
+    pantalla.tabla.selectRow(fila)
+    from PySide6.QtWidgets import QApplication
+    QApplication.processEvents()
+    barra = pantalla.hilo.verticalScrollBar()
+    assert barra.maximum() > 0 and barra.value() == barra.maximum()
+    # Si quien atiende sube a leer, un repintado no le baja de golpe.
+    barra.triggerAction(barra.SliderAction.SliderToMinimum)
+    pantalla.al_cambiar_tema()
+    QApplication.processEvents()
+    assert barra.value() < barra.maximum()
+
+
+def test_whatsapp_contestado_baja_al_final(qapp, tmp_path, monkeypatch):
+    """Orden por defecto viejo → nuevo: al contestar, la conversación pasa abajo."""
+    cache = ch.CacheChats(tmp_path / ch.FICHERO)
+    cache.poner_conversaciones([_c("respondio", "1", 1, ENTRANTE, "Ana"),
+                                _c("respondio", "2", 2, ENTRANTE, "Pau"),
+                                _c("respondio", "3", 3, ENTRANTE, "Jo")])
+    p = w.ChatsWidget(cache=cache, auto=False, ajustes=_ajustes(tmp_path, equipo=w.EQUIPO_TODOS))
+    assert [p.tabla.clave_de_fila(r) for r in range(3)] == [
+        "respondio:1", "respondio:2", "respondio:3"]
+    conv = cache.conversacion("respondio:1")
+    conv.fecha_ultimo, conv.ultima_direccion = T0 + timedelta(hours=1), SALIENTE   # contestada
+    p._enviado("respondio:1", Mensaje("x", SALIENTE, "ok", conv.fecha_ultimo))
+    assert p.tabla.clave_de_fila(2) == "respondio:1"
+    p.close()
