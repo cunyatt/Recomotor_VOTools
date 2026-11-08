@@ -14,9 +14,12 @@ T0 = datetime(2026, 11, 7, 10, 0, tzinfo=timezone.utc)
 
 
 def _c(plat, id_, minutos, direccion, cliente="Cliente", texto="hola"):
+    # WhatsApp: el cliente ha escrito hace poco (ventana de 24 h abierta).
+    extra = ({"ultimo_entrante": datetime.now(timezone.utc).isoformat()}
+             if plat == "respondio" else {})
     return Conversacion(plat, id_, cliente, referencia="+34600", fecha_ultimo=T0 + timedelta(
         minutes=minutos), ultima_direccion=direccion, ultimo_texto=texto,
-        url_portal="https://example.invalid/x")
+        url_portal="https://example.invalid/x", extra=extra)
 
 
 CONVS = [_c("ebay", "1", 1, SALIENTE, "Hans"), _c("respondio", "2", 2, ENTRANTE, "Ana"),
@@ -641,3 +644,39 @@ def test_asignar_con_desplegable_y_equipo_comercial(pantalla, monkeypatch):
     monkeypatch.setattr(w.components, "confirmar", lambda *a: True)
     cmb.activated.emit(3)
     assert ("asignar", ("respondio:2", ("9", "Joan", "Comercial"))) in llamadas
+
+
+def test_whatsapp_asignada_se_ve_aunque_este_respondida():
+    """Como la bandeja de respond.io (usuario 09/11/2026)."""
+    asignada = _c("respondio", "5", 5, SALIENTE, "Eva")
+    asignada.extra["asignado"] = "Gerard Palau"
+    sin_asignar = _c("respondio", "6", 6, SALIENTE, "Luis")
+    assert not w.oculta(asignada) and w.oculta(sin_asignar)
+    ebay = _c("ebay", "7", 7, SALIENTE, "Hans")
+    ebay.extra["asignado"] = "X"
+    assert w.oculta(ebay)                                           # solo WhatsApp
+    datos, tono = w.fila(asignada)
+    assert datos[2] == "↗ hola" and datos[5] == "Gerard Palau" and tono == "ok"
+    assert w.fila(_c("respondio", "8", 8, ENTRANTE))[0][2] == "↙ hola"
+    assert w.fila(ebay)[0][2] == "hola" and w.fila(ebay)[0][5] == ""
+    assert w.nombre_corto("Marc Cuñat Llanes") == "Marc C." and w.nombre_corto("Ana") == "Ana"
+
+
+def test_ventana_cerrada_avisa_y_envia_plantilla(pantalla, monkeypatch):
+    llamadas = []
+    monkeypatch.setattr(w, "run_in_thread",
+                        lambda f, *a, **k: llamadas.append((f.__name__, a, k)))
+    conv = pantalla.cache.conversacion("respondio:2")
+    conv.extra["ultimo_entrante"] = (datetime.now(timezone.utc)
+                                     - timedelta(hours=30)).isoformat()
+    pantalla.tabla.selectRow(0)
+    pantalla._hilo_cargado("respondio:2", (None, [Mensaje("m1", ENTRANTE, "Hola", T0)]))
+    assert not pantalla.lbl_ventana.isHidden() and "24 h" in pantalla.lbl_ventana.text()
+    assert pantalla.btn_enviar.text() == "Enviar plantilla"
+    assert not pantalla.btn_adjuntar.isEnabled()
+    pantalla.chk_comentario.setChecked(True)                        # comentar sí se puede
+    assert pantalla.lbl_ventana.isHidden() and pantalla.btn_enviar.text() == "Comentar"
+    pantalla.chk_comentario.setChecked(False)
+    conv.extra["ultimo_entrante"] = datetime.now(timezone.utc).isoformat()
+    pantalla._botones()
+    assert pantalla.lbl_ventana.isHidden() and pantalla.btn_enviar.text() == "Enviar"

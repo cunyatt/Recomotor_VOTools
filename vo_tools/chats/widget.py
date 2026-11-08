@@ -87,7 +87,7 @@ _CLAVE_ORDEN = "chats/orden_v2"
 _NOMBRE_PLATAFORMA = {"respondio": "WhatsApp", "ebay": "eBay", "ecooparts": "Ecooparts",
                       "ovoko": "Ovoko", "recambiofacil": "Recambiofacil",
                       "opisto": "Opisto", "francecasse": "FranceCasse"}
-COLUMNAS = ("Plataforma", "Cliente", "Último mensaje", "Fecha", "Estado")
+COLUMNAS = ("Plataforma", "Cliente", "Último mensaje", "Fecha", "Estado", "Asignado")
 
 
 def nombre_plataforma(clave: str) -> str:
@@ -122,8 +122,6 @@ def ordenar_por(convs: list[Conversacion], orden: str) -> list[Conversacion]:
                   reverse=orden != ORDEN_ANTIGUOS)
 
 
-# WhatsApp (respond.io) también desde el 08/11/2026 (usuario): «quan un ja l'has
-# contestat que desapareixi i que no torni a entrar fins que tinguem resposta».
 SOLO_PENDIENTES = ("ebay", "ecooparts", "ovoko", "recambiofacil", "opisto", "francecasse",
                    "respondio")
 
@@ -132,8 +130,14 @@ def oculta(c: Conversacion, mantener: str | None = None) -> bool:
     """Las ya respondidas desaparecen (decisión del usuario 07/11/2026; todas las
     plataformas desde el 08/11/2026); si el cliente vuelve a escribir, vuelve a salir
     como pendiente. La que está abierta (``mantener``) se queda hasta cambiar de
-    conversación. Un comentario interno no cuenta como respuesta."""
-    return c.plataforma in SOLO_PENDIENTES and not c.pendiente and c.clave != mantener
+    conversación. Un comentario interno no cuenta como respuesta.
+
+    WhatsApp, como la bandeja de respond.io (usuario 09/11/2026): las abiertas que
+    tienen a alguien asignado se ven siempre, aunque ya estén respondidas; solo se
+    esconden las respondidas sin asignar."""
+    if c.plataforma not in SOLO_PENDIENTES or c.pendiente or c.clave == mantener:
+        return False
+    return not (c.plataforma == "respondio" and c.extra.get("asignado"))
 
 
 def filtrar(convs: list[Conversacion], plataforma: str, estado: str, texto: str = "",
@@ -163,15 +167,29 @@ def fila(c: Conversacion) -> tuple[list[str], str]:
     if not c.ultima_direccion:
         estado, tono = "—", "neutro"
     resumen = " ".join((c.ultimo_texto or "").split())
+    if c.plataforma == "respondio" and c.ultima_direccion:
+        # Como respond.io: flecha de quién habló el último (↙ cliente, ↗ nosotros).
+        resumen = ("↙ " if c.pendiente else "↗ ") + resumen
     if len(resumen) > 70:
         resumen = resumen[:69] + "…"
     cliente = c.cliente if len(c.cliente) <= 28 else c.cliente[:27] + "…"
-    return [nombre_plataforma(c.plataforma), cliente, resumen, _hora(c.fecha_ultimo), estado], tono
+    asignado = str(c.extra.get("asignado") or "") if c.plataforma == "respondio" else ""
+    return [nombre_plataforma(c.plataforma), cliente, resumen, _hora(c.fecha_ultimo), estado,
+            asignado], tono
 
 
 # Columnas de la tabla; en la lista estrecha solo se ve «Cliente» y el delegado
 # pinta las demás dentro de ella.
-_COL_PLATAFORMA, _COL_CLIENTE, _COL_TEXTO, _COL_FECHA, _COL_ESTADO = range(len(COLUMNAS))
+(_COL_PLATAFORMA, _COL_CLIENTE, _COL_TEXTO, _COL_FECHA, _COL_ESTADO,
+ _COL_ASIGNADO) = range(len(COLUMNAS))
+
+
+def nombre_corto(nombre: str) -> str:
+    """«Marc Cuñat Llanes» → «Marc C.» (la etiqueta del asignado en la lista)."""
+    partes = nombre.split()
+    if len(partes) < 2:
+        return nombre
+    return f"{partes[0]} {partes[1][0]}."
 
 
 class _DelegadoConversacion(QStyledItemDelegate):
@@ -222,6 +240,18 @@ class _DelegadoConversacion(QStyledItemDelegate):
         painter.drawText(arriba, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                          hora)
         abajo = QRect(r.left(), r.bottom() - fms.height() + 1, r.width(), fms.height())
+        asignado = nombre_corto(dato(_COL_ASIGNADO))
+        if asignado:
+            # A quién está asignada (WhatsApp), a la derecha como el avatar de respond.io.
+            ancho = fms.horizontalAdvance(asignado) + 12
+            chip = QRect(abajo.right() - ancho + 1, abajo.top() - 1, ancho, abajo.height() + 2)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(theme.color("seleccion"))
+            painter.drawRoundedRect(chip, 6, 6)
+            painter.setPen(theme.color("destacado"))
+            painter.drawText(chip, Qt.AlignmentFlag.AlignCenter, asignado)
+            painter.setPen(theme.color("texto_suave"))
+            abajo.setRight(chip.left() - 6)
         segunda = " · ".join(x for x in (dato(_COL_PLATAFORMA), dato(_COL_TEXTO)) if x)
         painter.drawText(abajo, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
                          fms.elidedText(segunda, Qt.TextElideMode.ElideRight, abajo.width()))
@@ -578,6 +608,14 @@ class ChatsWidget(QWidget):
         barra.rangeChanged.connect(self._rango_hilo)
         barra.actionTriggered.connect(self._barra_tocada)
         clay.addWidget(self.hilo, 1)
+        # WhatsApp con más de 24 h sin mensaje del cliente: solo plantilla (09/11/2026).
+        self.lbl_ventana = QLabel("", objectName="TextoSuave")
+        self.lbl_ventana.setWordWrap(True)
+        self.lbl_ventana.setStyleSheet(
+            f"QLabel {{ background: {theme.color('aviso_fondo').name()}; "
+            f"color: {theme.color('aviso').name()}; border-radius: 6px; padding: 6px 10px; }}")
+        self.lbl_ventana.setVisible(False)
+        clay.addWidget(self.lbl_ventana)
         self.respuesta = CajaRespuesta(lambda: self.enviar())
         self.respuesta.setPlaceholderText("Escribe la respuesta. Intro envía; "
                                           "Mayús+Intro, salto de línea.")
@@ -1145,11 +1183,20 @@ class ChatsWidget(QWidget):
         self.chk_comentario.setVisible(gestionable)
         self.chk_comentario.setText("✕ Salir del comentario" if comentando
                                     else "📝 Añadir comentario")
-        self.btn_enviar.setText("Comentar" if comentando else "Enviar")
+        plantilla = service.ventana_cerrada(conv) and not comentando
+        self.lbl_ventana.setVisible(plantilla)
+        if plantilla:
+            self.lbl_ventana.setText(
+                "⏱ Más de 24 h sin mensaje del cliente: solo plantilla. Se enviará "
+                "«Hola, <tu texto> · Equipo Recomotor.» en una línea, sin archivos.")
+        self.btn_enviar.setText("Comentar" if comentando
+                                else "Enviar plantilla" if plantilla else "Enviar")
         self.respuesta.menciones_activas = comentando
         self.respuesta.setPlaceholderText(
             "Usa @ para mencionar a alguien. Los comentarios solo los ve tu equipo."
-            if comentando else "Escribe la respuesta. Intro envía; Mayús+Intro, salto de línea.")
+            if comentando else
+            "Ventana de 24 h cerrada: escribe el texto de la plantilla y pulsa Intro."
+            if plantilla else "Escribe la respuesta. Intro envía; Mayús+Intro, salto de línea.")
         if comentando:
             self.respuesta.setStyleSheet(
                 f"QPlainTextEdit {{ border: 1px solid {theme.color('aviso').name()}; "
@@ -1172,8 +1219,11 @@ class ChatsWidget(QWidget):
                                           service.ADJUNTOS_ENVIABLES) and not comentando)
         self.btn_adjuntar.setEnabled(adjuntar and not self._enviando)
         self.btn_adjuntar.setToolTip(
-            "" if adjuntar else "Para enviar archivos por WhatsApp, en «Correos» pulsa "
-                                "«Conectar Gmail» otra vez y acepta Google Drive.")
+            "" if adjuntar else
+            "Con la ventana de 24 h cerrada WhatsApp no deja enviar archivos."
+            if service.ventana_cerrada(conv) and service.drive.disponible() else
+            "Para enviar archivos por WhatsApp, en «Correos» pulsa «Conectar Gmail» otra "
+            "vez y acepta Google Drive.")
         pieza = service.id_pieza_erp(conv)
         self.btn_fotos_erp.setVisible(bool(pieza) and not comentando)
         self.btn_fotos_erp.setEnabled(bool(pieza) and adjuntar and not self._enviando)

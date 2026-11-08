@@ -374,8 +374,20 @@ FILTRO_ARCHIVOS = {
 }
 
 
+def ventana_cerrada(conv: Conversacion | None, ahora: datetime | None = None) -> bool:
+    """WhatsApp: más de 24 h desde el último mensaje del cliente → solo plantilla
+    (pedido 09/11/2026). El conector relee la hora al abrir el chat y al enviar."""
+    if not conv or conv.plataforma != "respondio":
+        return False
+    from src.chats import respondio
+    from src.chats.modelo import fecha_iso
+    return respondio.ventana_cerrada(fecha_iso(conv.extra.get("ultimo_entrante")), ahora)
+
+
 def admite_adjuntos(conv: Conversacion | None) -> bool:
     if not conv or not ADJUNTOS_ENVIABLES.get(conv.plataforma):
+        return False
+    if ventana_cerrada(conv):   # WhatsApp con la ventana de 24 h cerrada: solo plantilla
         return False
     if conv.plataforma == "respondio":   # necesita el enlace temporal de Google Drive
         return drive.disponible()
@@ -645,6 +657,8 @@ def enviar_presupuesto(clave: str, presupuesto: dict, atendido_por: str, *,
     if not hasattr(con, "enviar_imagenes_url"):
         raise ChatsError("Enviar presupuestos solo está disponible en WhatsApp.")
     with httpx.Client(timeout=_TIMEOUT) as cli:
+        if hasattr(con, "exigir_ventana"):   # ventana de 24 h cerrada: nada a medias
+            con.exigir_ventana(cli, conv)
         sesion = vc.SesionVO()
         urls, fichas = [], {}
         for pz in presupuesto.get("piezas") or []:

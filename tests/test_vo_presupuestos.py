@@ -119,6 +119,9 @@ def test_enviar_factura_por_url(tmp_path, monkeypatch):
     enviados = []
 
     def manejar(req):
+        if req.url.path.endswith("/channels"):   # ventana de 24 h abierta
+            ahora = int(datetime.now(timezone.utc).timestamp())
+            return httpx.Response(200, json={"items": [{"lastIncomingMessageTime": ahora}]})
         enviados.append(req)
         return httpx.Response(200, json={"contactId": 1, "messageId": 2})
 
@@ -157,7 +160,8 @@ def test_enviar_pdf_como_archivo_y_borra_el_temporal(tmp_path, monkeypatch):
             return Mensaje("local-1", SALIENTE, texto, T)
 
     cache = ch.CacheChats(tmp_path / ch.FICHERO)
-    cache.poner_conversaciones([Conversacion("respondio", "1", "Marc", fecha_ultimo=T)])
+    cache.poner_conversaciones([Conversacion("respondio", "1", "Marc", fecha_ultimo=T,
+                                             extra={"ultimo_entrante": datetime.now(timezone.utc).isoformat()})])
     aviso = vp.texto_pdf_presupuesto({"numero": "PVO-1"})
     assert aviso == "Le pasamos el PDF del presupuesto *PVO-1*."
     texto = service.enviar_pdf("respondio:1", "Presupuesto PVO-1.pdf", b"%PDF-1", aviso,
