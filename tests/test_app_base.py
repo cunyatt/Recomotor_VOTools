@@ -66,6 +66,17 @@ def test_cambio_de_tema_en_caliente(qapp, monkeypatch):
     assert theme.color("fondo").name() != fondo_oscuro
 
 
+def test_letra_inter_del_diseno_va_dentro_de_la_app(qapp):
+    """Sin la Inter incluida, en los PCs de la oficina salía Segoe UI."""
+    from PySide6.QtGui import QFontDatabase, QFontInfo
+
+    from vo_tools.ui import theme
+
+    assert theme.cargar_fuentes()
+    assert set(QFontDatabase.styles(theme.FUENTE)) >= {"Regular", "Medium", "SemiBold", "Bold"}
+    assert QFontInfo(qapp.font()).family() == theme.FUENTE
+
+
 def test_run_in_thread_devuelve_resultado_y_progreso(qapp, esperar_hilos):
     vistos, resultado = [], []
 
