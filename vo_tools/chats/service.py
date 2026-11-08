@@ -419,6 +419,65 @@ def enviar_pdf(clave: str, nombre: str, contenido: bytes, texto: str = "", *,
     return f"{nombre} enviado al cliente."
 
 
+def enviar_contraoferta(clave: str, precio_eur: float, *, confirmado: bool,
+                        cache: CacheChats | None = None,
+                        lista: list[ConectorChat] | None = None) -> str:
+    if not confirmado:
+        raise ChatsError("Falta confirmar.")
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    con = _conector(conv.plataforma, lista)
+    if not hasattr(con, "contraoferta"):
+        raise ChatsError(f"{con.nombre} no tiene contraoferta de precio.")
+    part_sku = conv.extra.get("id_pieza_ovoko") or ""
+    buyer_id = conv.extra.get("buyer_id") or ""
+    if not (part_sku and buyer_id):
+        raise ChatsError("Faltan datos de la pieza o del comprador para hacer contraoferta.")
+    currencies = list(conv.extra.get("currencies") or ["EUR"])
+    con.contraoferta(part_sku, buyer_id, precio_eur, currencies)
+    return f"Contraoferta de {precio_eur:.2f} € enviada."
+
+
+def oferta_activa(conv: Conversacion | None, mensajes: list[Mensaje]) -> str:
+    """negotiation_id de l'oferta activa (STARTED) del hilo, o '' si no n'hi ha."""
+    if not conv or conv.plataforma != "ovoko":
+        return ""
+    for m in reversed(mensajes):
+        if m.original.get("oferta_cerrada"):
+            return ""
+        nid = m.original.get("negotiation_id")
+        if nid and m.direccion == ENTRANTE:
+            return str(nid)
+    return ""
+
+
+def responder_oferta(clave: str, negotiation_id: str, accion: str, *,
+                     confirmado: bool,
+                     cache: CacheChats | None = None,
+                     lista: list[ConectorChat] | None = None) -> str:
+    """Acepta o rechaza una oferta de precio de Ovoko.
+
+    ``accion`` = ``"accept"`` | ``"reject"``.
+    """
+    if not confirmado:
+        raise ChatsError("Falta confirmar.")
+    if accion not in ("accept", "reject"):
+        raise ChatsError("Acción no válida.")
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    con = _conector(conv.plataforma, lista)
+    if not hasattr(con, "aceptar_oferta"):
+        raise ChatsError(f"{con.nombre} no tiene ofertas de precio.")
+    part_sku = conv.extra.get("id_pieza_ovoko") or ""
+    if not part_sku:
+        raise ChatsError("Falta el SKU de la pieza (actualiza la bandeja).")
+    if accion == "accept":
+        con.aceptar_oferta(negotiation_id, part_sku)
+        return "Oferta aceptada."
+    con.rechazar_oferta(negotiation_id, part_sku)
+    return "Oferta rechazada."
+
+
 def max_adjuntos(conv: Conversacion | None) -> int:
     return MAX_ADJUNTOS.get(conv.plataforma if conv else "", 5)
 

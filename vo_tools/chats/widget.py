@@ -342,6 +342,7 @@ class ChatsWidget(QWidget):
         self._actualizando = False
         self._enviando = False
         self._gestionando = False
+        self._negociacion_id = ""
         self.nombres_agentes: dict[str, str] = {}          # id → nombre (respond.io)
         self._agentes: list[tuple[str, str, str]] | None = None
         self.menciones: dict[str, dict[str, str]] = {}     # conversación → {"@Nombre": id}
@@ -454,6 +455,15 @@ class ChatsWidget(QWidget):
                                  lambda: self.cerrar_conversacion())
         botones.addWidget(self.btn_asignar)
         botones.addWidget(self.btn_cerrar)
+        self.btn_aceptar_oferta = Button("✅ Aceptar oferta", "primario",
+                                         lambda: self.responder_oferta("accept"))
+        self.btn_rechazar_oferta = Button("❌ Rechazar oferta", "secundario",
+                                          lambda: self.responder_oferta("reject"))
+        self.btn_contraoferta = Button("💶 Contraoferta…", "secundario",
+                                       lambda: self.responder_oferta("counter"))
+        botones.addWidget(self.btn_aceptar_oferta)
+        botones.addWidget(self.btn_rechazar_oferta)
+        botones.addWidget(self.btn_contraoferta)
         botones.addStretch(1)
         # eBay: imágenes (pedido 07/11/2026); WhatsApp cuando haya dónde alojarlas.
         self.btn_adjuntar = Button("Adjuntar…", "secundario",
@@ -659,6 +669,7 @@ class ChatsWidget(QWidget):
         _conv, mensajes = resultado
         self.mensajes = mensajes
         self.visto_hasta = service.ultimo_id(mensajes)
+        self._negociacion_id = service.oferta_activa(_conv, mensajes)
         self.hilo.setHtml(html_hilo(mensajes, self.nombres_agentes))
         self.hilo.verticalScrollBar().setValue(self.hilo.verticalScrollBar().maximum())
         if _conv is not None and _conv.extra.get("error_traduccion"):
@@ -761,6 +772,51 @@ class ChatsWidget(QWidget):
         if conv and conv.url_portal:
             webbrowser.open(conv.url_portal)
 
+    # --- Ofertes de preu (Ovoko) -----------------------------------------------
+    def responder_oferta(self, accion: str) -> None:
+        conv = self._conv_actual()
+        if not self._negociacion_id or self._gestionando:
+            return
+        nid = self._negociacion_id
+        # Preu de l'oferta del missatge que porta el negotiation_id
+        precio = next((m.texto for m in reversed(self.mensajes)
+                       if m.original.get("negotiation_id") == nid), "")
+        if accion == "counter":
+            precio_str, ok = QInputDialog.getText(
+                self, "Contraoferta",
+                f"Precio de la contraoferta (€):\n\n{precio}",
+                text="")
+            if not ok or not precio_str.strip():
+                return
+            try:
+                precio_eur = float(precio_str.replace(",", "."))
+                if precio_eur <= 0:
+                    raise ValueError
+            except ValueError:
+                self.info.mostrar("Precio no válido.", "error")
+                return
+            self._gestionando = True
+            self._botones()
+            run_in_thread(service.enviar_contraoferta, conv.clave, precio_eur, confirmado=True,
+                          cache=self.cache,
+                          on_ok=lambda msg: self._oferta_respondida(msg),
+                          on_error=self._fallo_gestion)
+            return
+        if accion == "accept":
+            if not components.confirmar(self, "Aceptar oferta",
+                                        f"¿Aceptar esta oferta?\n\n{precio}"):
+                return
+        self._gestionando = True
+        self._botones()
+        run_in_thread(service.responder_oferta, conv.clave, nid, accion, confirmado=True,
+                      cache=self.cache,
+                      on_ok=lambda msg: self._oferta_respondida(msg),
+                      on_error=self._fallo_gestion)
+
+    def _oferta_respondida(self, mensaje: str) -> None:
+        self._negociacion_id = ""
+        self._gestion_hecha(mensaje)
+
     # --- Responder ------------------------------------------------------------
     def _texto_cambiado(self) -> None:
         if self.actual is not None:
@@ -777,6 +833,10 @@ class ChatsWidget(QWidget):
         self.btn_cerrar.setVisible(gestionable or archivable)
         self.btn_cerrar.setEnabled((gestionable or archivable) and not self._gestionando)
         self.btn_cerrar.setText("Archivar" if archivable else "Cerrar conversación")
+        hay_oferta = bool(self._negociacion_id and not self._gestionando)
+        for btn in (self.btn_aceptar_oferta, self.btn_rechazar_oferta, self.btn_contraoferta):
+            btn.setVisible(bool(self._negociacion_id))
+            btn.setEnabled(hay_oferta)
         hay_algo = bool(self.respuesta.toPlainText().strip() or (
             service.admite_adjuntos(conv) and self._adjuntos_actuales()))
         listo = bool(conv and self.mensajes and hay_algo and not self._enviando)
