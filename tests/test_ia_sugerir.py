@@ -44,7 +44,15 @@ def test_config_clave_cifrada_admin_y_clave_vacia_conserva_la_anterior(tmp_path)
 
 def test_sin_instrucciones_en_drive_usa_las_de_partida(tmp_path):
     texto = agente_config.instrucciones(almacen.Almacen(tmp_path))
-    assert "Tutea siempre" in texto and "ALMACENADA" in texto
+    assert "Tutea" in texto and "ALMACENADA" in texto
+
+
+def test_ejemplos_del_prompt_solo_con_los_ultimos_mensajes():
+    conv = Conversacion(plataforma="ebay", id_externo="1", cliente="X")
+    ej = {"plataforma": "ebay", "respuesta": {"texto": "Respuesta"},
+          "conversacion": [{"rol": "cliente", "texto": f"m{i}"} for i in range(6)]}
+    _, usuario = sugerir.prompt("I", [ej], "", conv, ["Cliente: hola"], "ES")
+    assert "m1" not in usuario and all(f"m{i}" in usuario for i in range(2, 6))
 
 
 # --- Buscar parecidos ---------------------------------------------------------------

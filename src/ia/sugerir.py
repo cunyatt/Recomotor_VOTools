@@ -37,7 +37,8 @@ from src.ia.anonimizar import CLIENTE, anonimizar
 
 BETAS = ["server-side-fallback-2026-07-01"]
 MAX_MENSAJES = 12
-MAX_EJEMPLOS = 6
+MAX_EJEMPLOS = 4            # ejemplos parecidos en el prompt (lo que más tokens gasta)
+TURNOS_EJEMPLO = 4          # de cada ejemplo, solo los últimos mensajes antes de la respuesta
 MAX_REFERENCIAS = 3
 NOMBRES_PLATAFORMA = {"respondio": "WhatsApp", "ebay": "eBay", "ecooparts": "Ecooparts",
                       "ovoko": "Ovoko", "recambiofacil": "RecambioFácil", "opisto": "Opisto",
@@ -55,10 +56,7 @@ ESQUEMA = {
 FORMATO = """
 
 ## Qué devuelves
-
-- respuesta: el texto del mensaje, en castellano, listo para enviar (sin comillas ni explicaciones).
-- pasar_a_persona: true si, según estas instrucciones, lo tiene que llevar una persona.
-- motivo: si pasar_a_persona es true, por qué, en pocas palabras; si no, vacío.
+respuesta: el mensaje listo para enviar. pasar_a_persona: true si lo tiene que llevar una persona. motivo: por qué, en pocas palabras (vacío si no).
 """
 
 
@@ -222,7 +220,7 @@ def prompt(instrucciones: str, parecidos: list[dict[str, Any]], erp_texto: str,
         trozos.append("## Respuestas reales del equipo a casos parecidos\n")
         for e in parecidos:
             caso = "\n".join(f"{_QUIEN.get(f['rol'], 'Nosotros')}: {f['texto']}"
-                             for f in e.get("conversacion") or [])
+                             for f in (e.get("conversacion") or [])[-TURNOS_EJEMPLO:])
             plataforma = NOMBRES_PLATAFORMA.get(e.get("plataforma"), e.get("plataforma"))
             trozos.append(f'<ejemplo plataforma="{plataforma}">\n'
                           f"{caso}\nRespuesta del equipo: {e['respuesta']['texto']}\n</ejemplo>\n")
