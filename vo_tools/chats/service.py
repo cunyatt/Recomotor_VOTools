@@ -340,12 +340,15 @@ ADJUNTOS_ENVIABLES = {"ebay": ("imagen",),
                       "respondio": ("imagen", "video", "audio", "archivo"),
                       "ecooparts": ("imagen", "archivo"),
                       "ovoko": ("imagen", "archivo"),
-                      "recambiofacil": ("imagen", "archivo")}
-MAX_ADJUNTOS = {"ecooparts": 10, "ovoko": 10}   # el resto, 5
+                      "recambiofacil": ("imagen", "archivo"),
+                      "francecasse": ("imagen", "archivo")}
+# FranceCasse: su formulario tiene un solo «Fichier joint» (visto 08/11/2026).
+MAX_ADJUNTOS = {"ecooparts": 10, "ovoko": 10, "francecasse": 1}   # el resto, 5
 FILTRO_ARCHIVOS = {
     "ecooparts": "Imágenes y PDF (*.jpg *.jpeg *.png *.gif *.webp *.pdf)",
     "ovoko": "Imágenes y PDF (*.jpg *.jpeg *.png *.gif *.webp *.pdf)",
     "recambiofacil": "Imágenes y PDF (*.jpg *.jpeg *.png *.gif *.webp *.pdf)",
+    "francecasse": "Imágenes y PDF (*.jpg *.jpeg *.png *.gif *.webp *.pdf)",
     "ebay": "Imágenes (*.jpg *.jpeg *.png *.gif *.webp)",
     "respondio": "Imágenes, vídeos, audios y PDF (*.jpg *.jpeg *.png *.webp *.mp4 *.3gp "
                  "*.mp3 *.ogg *.opus *.m4a *.aac *.amr *.pdf)",

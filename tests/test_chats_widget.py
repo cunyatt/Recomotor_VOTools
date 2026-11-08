@@ -500,6 +500,10 @@ def test_francecasse_id_de_pieza_archivar_y_solo_pendientes(pantalla, monkeypatc
     assert w.detalle.text().count("ID 125365") == 1                # sin repetir el ID
     w._botones()
     assert w.btn_cerrar.text() == "Archivar" and not w.btn_cerrar.isHidden()
+    # Un archivo por mensaje (usuario 08/11/2026: «No puc adjuntar desde VOTools»).
+    from vo_tools.chats import service as srv
+    assert srv.admite_adjuntos(conv) and srv.max_adjuntos(conv) == 1
+    assert not w.btn_adjuntar.isHidden() and w.btn_adjuntar.isEnabled()
 
 
 def test_el_chat_abre_las_imagenes_en_el_visor_y_lo_demas_fuera(pantalla, monkeypatch, tmp_path):
