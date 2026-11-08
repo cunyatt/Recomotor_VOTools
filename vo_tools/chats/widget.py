@@ -73,7 +73,8 @@ ORDENES = (ORDEN_RECIENTES, ORDEN_ANTIGUOS, ORDEN_PENDIENTES)
 _CLAVE_EQUIPO = "chats/equipo"
 _CLAVE_ORDEN = "chats/orden"
 _NOMBRE_PLATAFORMA = {"respondio": "WhatsApp", "ebay": "eBay", "ecooparts": "Ecooparts",
-                      "ovoko": "Ovoko", "recambiofacil": "Recambiofacil"}
+                      "ovoko": "Ovoko", "recambiofacil": "Recambiofacil",
+                      "opisto": "Opisto"}
 COLUMNAS = ("Plataforma", "Cliente", "Último mensaje", "Fecha", "Estado")
 
 
@@ -109,7 +110,7 @@ def ordenar_por(convs: list[Conversacion], orden: str) -> list[Conversacion]:
                   reverse=orden != ORDEN_ANTIGUOS)
 
 
-SOLO_PENDIENTES = ("ebay", "ecooparts", "ovoko", "recambiofacil")
+SOLO_PENDIENTES = ("ebay", "ecooparts", "ovoko", "recambiofacil", "opisto")
 
 
 def oculta(c: Conversacion, mantener: str | None = None) -> bool:
@@ -776,7 +777,11 @@ class ChatsWidget(QWidget):
         archivar = service.archivable(conv)
         if not (service.gestionable(conv) or archivar) or self._gestionando:
             return
-        if archivar:
+        if archivar and conv.plataforma == "opisto":
+            titulo, texto = ("Cerrar consulta",
+                             f"Se cerrará la consulta de {conv.cliente} en Opisto y "
+                             "saldrá de la bandeja.")
+        elif archivar:
             titulo, texto = ("Archivar conversación",
                              f"Se archivará la conversación con {conv.cliente} en Ecooparts y "
                              "saldrá de la bandeja.")
@@ -882,7 +887,8 @@ class ChatsWidget(QWidget):
         self.btn_asignar.setEnabled(gestionable and not self._gestionando)
         self.btn_cerrar.setVisible(gestionable or archivable)
         self.btn_cerrar.setEnabled((gestionable or archivable) and not self._gestionando)
-        self.btn_cerrar.setText("Archivar" if archivable else "Cerrar conversación")
+        self.btn_cerrar.setText("Cerrar consulta" if conv and conv.plataforma == "opisto"
+                                else "Archivar" if archivable else "Cerrar conversación")
         hay_oferta = bool(self._negociacion_id and not self._gestionando)
         for btn in (self.btn_aceptar_oferta, self.btn_rechazar_oferta, self.btn_contraoferta):
             btn.setVisible(bool(self._negociacion_id))
