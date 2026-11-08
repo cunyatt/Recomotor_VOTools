@@ -18,6 +18,7 @@ la hoja de estilos ya conoce, o ``color(token)`` para pintar celdas e iconos.
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, Qt
@@ -152,6 +153,20 @@ def paleta() -> dict[str, str]:
     return dict(_activa)
 
 
+def _icono_selector(color_hex: str) -> str:
+    """Flechas arriba/abajo de los desplegables (como el selector del ERP). La hoja
+    de estilos solo acepta imágenes por ruta: se escribe un SVG por color."""
+    ruta = Path(tempfile.gettempdir()) / APP_NOMBRE / f"selector_{color_hex.lstrip('#')}.svg"
+    if not ruta.is_file():
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        ruta.write_text(
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+            f'stroke="{color_hex}" stroke-width="2" stroke-linecap="round" '
+            'stroke-linejoin="round"><path d="M8 9l4-4 4 4"/><path d="M16 15l-4 4-4-4"/></svg>',
+            encoding="utf-8")
+    return ruta.as_posix()
+
+
 def _hoja_estilos(p: dict[str, str]) -> str:
     tonos = "".join(
         f"""
@@ -256,6 +271,18 @@ QCheckBox::indicator:checked {{ background: {p['primario']}; border-color: {p['p
 QComboBox, QLineEdit, QPlainTextEdit {{ background: {p['superficie']}; border: 1px solid {p['borde_fuerte']}; border-radius: 8px;
                        padding: 9px 12px; }}
 QComboBox:focus, QLineEdit:focus, QPlainTextEdit:focus {{ border-color: {p['primario']}; }}
+/* Desplegables como el selector del ERP: flechas ⌃⌄ sin caja y lista redondeada
+   debajo, con la opción elegida en verde. */
+QComboBox {{ combobox-popup: 0; padding-right: 34px; }}
+QComboBox:hover {{ border-color: {p['texto_suave']}; }}
+QComboBox:disabled {{ color: {p['texto_suave']}; background: {p['superficie_alt']}; }}
+QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 30px;
+                       border: none; background: transparent; }}
+QComboBox::down-arrow {{ image: url("{_icono_selector(p['texto_suave'])}"); width: 16px; height: 16px; }}
+QComboBox QAbstractItemView {{ background: {p['superficie']}; border: 1px solid {p['borde']}; border-radius: 8px;
+                              padding: 6px; outline: 0; }}
+QComboBox QAbstractItemView::item {{ min-height: 36px; padding: 0 12px; border-radius: 6px; color: {p['texto']}; }}
+QComboBox QAbstractItemView::item:selected {{ background: {p['primario']}; color: {p['primario_texto']}; }}
 QProgressBar {{ border: none; background: {p['borde']}; border-radius: 2px; max-height: 4px; }}
 QProgressBar::chunk {{ background: {p['primario']}; border-radius: 2px; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
@@ -278,6 +305,9 @@ def _qpalette(p: dict[str, str]) -> QPalette:
     pal.setColor(QPalette.ColorRole.ToolTipBase, QColor(p["superficie"]))
     pal.setColor(QPalette.ColorRole.ToolTipText, QColor(p["texto"]))
     pal.setColor(QPalette.ColorRole.PlaceholderText, QColor(p["texto_suave"]))
+    # Enlaces de las etiquetas (nombre, teléfono…): sin esto salían en rosa.
+    pal.setColor(QPalette.ColorRole.Link, QColor(p["enlace"]))
+    pal.setColor(QPalette.ColorRole.LinkVisited, QColor(p["enlace"]))
     return pal
 
 
