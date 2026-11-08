@@ -187,10 +187,10 @@ def test_equipo_y_orden_se_recuerdan(qapp, tmp_path):
     p = w.ChatsWidget(cache=cache, auto=False, ajustes=ajustes)
     assert p.f_orden.currentText() == w.ORDEN_ANTIGUOS       # por defecto: viejo → nuevo
     assert p.f_equipo.currentText() == "Recambios"           # por defecto
-    # Con «Todas» el equipo no cuenta (y está apagado); solo con «WhatsApp».
-    assert p.tabla.rowCount() == 2 and not p.f_equipo.isEnabled()
+    # Con «Todas» el equipo no cuenta (ni se ve); solo con «WhatsApp».
+    assert p.tabla.rowCount() == 2 and p.f_equipo.isHidden()
     p.f_plataforma.setCurrentText(w.nombre_plataforma("respondio"))
-    assert p.tabla.rowCount() == 1 and p.f_equipo.isEnabled()
+    assert p.tabla.rowCount() == 1 and not p.f_equipo.isHidden()
     p.f_orden.setCurrentText(w.ORDEN_RECIENTES)
     p.close()
     otra = w.ChatsWidget(cache=cache, auto=False, ajustes=ajustes)

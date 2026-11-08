@@ -756,7 +756,8 @@ class ChatsWidget(QWidget):
         """El filtro de equipo solo cuenta con «WhatsApp» elegido (usuario 08/11/2026);
         con las demás plataformas o «Todas» se ven todos los equipos."""
         solo_whatsapp = self.f_plataforma.currentText() == nombre_plataforma("respondio")
-        self.f_equipo.setEnabled(solo_whatsapp)
+        # Solo se ve con «WhatsApp»: con lo demás no filtra nada (usuario 08/11/2026).
+        self.f_equipo.setVisible(solo_whatsapp)
         return self.f_equipo.currentText() if solo_whatsapp else EQUIPO_TODOS
 
     def _pintar_lista(self) -> None:
