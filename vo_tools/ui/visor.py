@@ -2,7 +2,8 @@
 aplicación, sin abrir el navegador).
 
 Se abre ajustada a la ventana. Rueda del ratón = zoom; «+», «−», «Ajustar» y «100 %»;
-flechas ◀ ▶ (o del teclado) para pasar entre las fotos; Esc cierra.
+flechas ◀ ▶ (o del teclado) para pasar entre las fotos; Esc cierra. Con zoom, clic y
+arrastrar mueve la imagen (cursor de mano).
 """
 
 from __future__ import annotations
@@ -26,11 +27,47 @@ ZOOM_MIN, ZOOM_MAX, PASO = 0.05, 8.0, 1.25
 
 
 class _Area(QScrollArea):
-    """La rueda hace zoom (no desplaza), como en un visor de fotos."""
+    """La rueda hace zoom (no desplaza), como en un visor de fotos; con zoom, clic y
+    arrastrar mueve la imagen (usuario 08/11/2026)."""
 
     def __init__(self, visor: "VisorImagenes") -> None:
         super().__init__()
         self._visor = visor
+        self._desde = None          # (posición del ratón, barras) al empezar a arrastrar
+
+    def se_puede_mover(self) -> bool:
+        return self.horizontalScrollBar().maximum() > 0 or self.verticalScrollBar().maximum() > 0
+
+    def cursor_segun_zoom(self) -> None:
+        forma = Qt.CursorShape.OpenHandCursor if self.se_puede_mover() else Qt.CursorShape.ArrowCursor
+        self.viewport().setCursor(forma)
+
+    def mousePressEvent(self, evento) -> None:  # noqa: N802 — API de Qt
+        if evento.button() == Qt.MouseButton.LeftButton and self.se_puede_mover():
+            self._desde = (evento.position().toPoint(), self.horizontalScrollBar().value(),
+                           self.verticalScrollBar().value())
+            self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+            evento.accept()
+            return
+        super().mousePressEvent(evento)
+
+    def mouseMoveEvent(self, evento) -> None:  # noqa: N802 — API de Qt
+        if self._desde is None:
+            super().mouseMoveEvent(evento)
+            return
+        inicio, h, v = self._desde
+        delta = evento.position().toPoint() - inicio
+        self.horizontalScrollBar().setValue(h - delta.x())
+        self.verticalScrollBar().setValue(v - delta.y())
+        evento.accept()
+
+    def mouseReleaseEvent(self, evento) -> None:  # noqa: N802 — API de Qt
+        if self._desde is not None and evento.button() == Qt.MouseButton.LeftButton:
+            self._desde = None
+            self.cursor_segun_zoom()
+            evento.accept()
+            return
+        super().mouseReleaseEvent(evento)
 
     def wheelEvent(self, evento) -> None:  # noqa: N802 — API de Qt
         if evento.angleDelta().y() > 0:
@@ -105,6 +142,7 @@ class VisorImagenes(QDialog):
         self.imagen.setPixmap(self._pixmap.scaled(
             tam, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         self.imagen.resize(self.imagen.pixmap().size())
+        self.area.cursor_segun_zoom()               # mano = se puede arrastrar
 
     def _zoom_ajustado(self) -> float:
         if self._pixmap.isNull():

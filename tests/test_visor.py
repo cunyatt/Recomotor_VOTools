@@ -52,3 +52,33 @@ def test_fotos_de_la_pieza_en_el_visor(qapp, tmp_path, monkeypatch):
     assert abiertos == [([uno], 0, "Pieza 560557")]
     w._clic_foto(QUrl("https://s3/2.jpg"))                # no se pudo bajar: fuera
     assert externos == [QUrl("https://s3/2.jpg")]
+
+
+def test_con_zoom_se_arrastra_la_imagen(qapp, tmp_path):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    v = vs.VisorImagenes([_foto(tmp_path, "g.png", 3000, 2000)])
+    v.resize(800, 600)
+    v.show()
+    qapp.processEvents()
+    v.ajustar()
+    assert not v.area.se_puede_mover()                     # ajustada: no hay nada que mover
+    v.tamano_real()
+    qapp.processEvents()
+    assert v.area.se_puede_mover()
+    assert v.area.viewport().cursor().shape() == Qt.CursorShape.OpenHandCursor
+    h, vv = v.area.horizontalScrollBar(), v.area.verticalScrollBar()
+    h.setValue(500)
+    vv.setValue(500)
+
+    def raton(tipo, x, y):
+        return QMouseEvent(tipo, QPointF(x, y), QPointF(x, y), Qt.MouseButton.LeftButton,
+                           Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+
+    v.area.mousePressEvent(raton(QMouseEvent.Type.MouseButtonPress, 300, 300))
+    assert v.area.viewport().cursor().shape() == Qt.CursorShape.ClosedHandCursor
+    v.area.mouseMoveEvent(raton(QMouseEvent.Type.MouseMove, 200, 250))   # arrastra a la izquierda/arriba
+    assert (h.value(), vv.value()) == (600, 550)
+    v.area.mouseReleaseEvent(raton(QMouseEvent.Type.MouseButtonRelease, 200, 250))
+    assert v.area.viewport().cursor().shape() == Qt.CursorShape.OpenHandCursor
+    v.close()
