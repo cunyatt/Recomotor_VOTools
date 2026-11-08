@@ -208,6 +208,15 @@ def test_receta_apunta_a_ficheros_que_existen():
     assert "dist\\VOTools\\*" in (RAIZ / "VOTools.iss").read_text(encoding="utf-8")
 
 
+def test_instalador_espera_a_que_votools_se_cierre():
+    """La actualización silenciosa abortaba sin avisar si VOTools aún tenía ficheros de
+    _internal abiertos (1.7.0 -> 2.1.1, 08/11/2026): esperar/cerrar y dejar registro."""
+    iss = (RAIZ / "VOTools.iss").read_text(encoding="utf-8")
+    assert "SetupLogging=yes" in iss
+    assert "function PrepareToInstall(" in iss and "EsperarVOToolsCerrado(" in iss
+    assert "Stop-Process" in iss
+
+
 def test_el_paquete_no_se_sube_al_repo():
     ignorados = (RAIZ / ".gitignore").read_text(encoding="utf-8")
     for patron in ("assets/credenciales.bin", "dist/", "build/", "Output/"):
