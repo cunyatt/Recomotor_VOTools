@@ -486,6 +486,22 @@ def test_opisto_id_de_la_pieza_abre_su_ficha_del_erp_en_la_pestana_pieza(pantall
     assert [k for k, _ in pz.filas({"nombre": "x"})] == []      # lo vacío no sale
 
 
+def test_francecasse_id_de_pieza_archivar_y_solo_pendientes(pantalla, monkeypatch):
+    from vo_tools.chats import widget as wmod
+    conv = Conversacion("francecasse", "33483", "Etienne A", referencia="ID 125365 · Consulta",
+                        extra={"id_pieza": "125365"})
+    assert wmod.id_pieza_de(conv) == "125365"
+    assert wmod.nombre_plataforma("francecasse") == "FranceCasse"
+    assert wmod.oculta(conv)                                     # respondida: fuera
+    w = pantalla
+    monkeypatch.setattr(w, "_conv_actual", lambda: conv)
+    w._pintar_cabecera(conv)
+    assert "<a href='erp:'>ID 125365</a>" in w.detalle.text()
+    assert w.detalle.text().count("ID 125365") == 1                # sin repetir el ID
+    w._botones()
+    assert w.btn_cerrar.text() == "Archivar" and not w.btn_cerrar.isHidden()
+
+
 def test_el_chat_abre_las_imagenes_en_el_visor_y_lo_demas_fuera(pantalla, monkeypatch, tmp_path):
     from src.chats.modelo import ARCHIVO, ENTRANTE, IMAGEN, Adjunto, Mensaje
     from datetime import datetime, timezone

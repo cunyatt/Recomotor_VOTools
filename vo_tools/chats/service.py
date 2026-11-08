@@ -62,13 +62,14 @@ class ResultadoActualizacion:
 
 def _fabricas() -> list[tuple[str, Callable[[], ConectorChat]]]:
     """(nombre, crear) de cada plataforma. ``crear`` lanza si faltan credenciales."""
-    from src.chats import ebay, ecooparts, opisto, ovoko, recambiofacil, respondio
+    from src.chats import ebay, ecooparts, francecasse, opisto, ovoko, recambiofacil, respondio
     return [("WhatsApp (respond.io)", respondio.ConectorRespondio),
             ("eBay", ebay.ConectorEbay),
             ("Ecooparts", ecooparts.ConectorEcooparts),
             ("Ovoko", ovoko.ConectorOvoko),
             ("Recambiofacil", recambiofacil.ConectorRecambiofacil),
-            ("Opisto", opisto.ConectorOpisto)]
+            ("Opisto", opisto.ConectorOpisto),
+            ("FranceCasse", francecasse.ConectorFranceCasse)]
 
 
 def conectores() -> tuple[list[ConectorChat], list[str]]:
@@ -263,8 +264,9 @@ def gestionable(conv: Conversacion | None) -> bool:
 
 def archivable(conv: Conversacion | None) -> bool:
     """Ecooparts: «Archivar» (sale de la bandeja; usuario 07/11/2026). Opisto:
-    «Cerrar consulta» (como en Opisto Connect, 08/11/2026)."""
-    return bool(conv and conv.plataforma in ("ecooparts", "opisto"))
+    «Cerrar consulta» (como en Opisto Connect, 08/11/2026). FranceCasse: «Archiver»
+    de su web (08/11/2026)."""
+    return bool(conv and conv.plataforma in ("ecooparts", "opisto", "francecasse"))
 
 
 def agentes(plataforma: str = "respondio",

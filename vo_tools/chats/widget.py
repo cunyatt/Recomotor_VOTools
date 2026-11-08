@@ -77,7 +77,7 @@ _CLAVE_EQUIPO = "chats/equipo"
 _CLAVE_ORDEN = "chats/orden_v2"
 _NOMBRE_PLATAFORMA = {"respondio": "WhatsApp", "ebay": "eBay", "ecooparts": "Ecooparts",
                       "ovoko": "Ovoko", "recambiofacil": "Recambiofacil",
-                      "opisto": "Opisto"}
+                      "opisto": "Opisto", "francecasse": "FranceCasse"}
 COLUMNAS = ("Plataforma", "Cliente", "Último mensaje", "Fecha", "Estado")
 
 
@@ -113,7 +113,7 @@ def ordenar_por(convs: list[Conversacion], orden: str) -> list[Conversacion]:
                   reverse=orden != ORDEN_ANTIGUOS)
 
 
-SOLO_PENDIENTES = ("ebay", "ecooparts", "ovoko", "recambiofacil", "opisto")
+SOLO_PENDIENTES = ("ebay", "ecooparts", "ovoko", "recambiofacil", "opisto", "francecasse")
 
 
 def oculta(c: Conversacion, mantener: str | None = None) -> bool:
@@ -168,9 +168,13 @@ URL_VO_PRESUPUESTOS = "https://ventaonline.recomotor.com/presupuestos/1"
 
 
 def id_pieza_de(conv: Conversacion | None) -> str:
-    """ID de la pieza en el ERP: Opisto lo da como ``GalaxyId`` (comprobado con el ERP)."""
+    """ID de la pieza en el ERP: Opisto lo da como ``GalaxyId``; FranceCasse, en las
+    consultas, como «N.º de referencia interno de la pieza» (los dos comprobados con
+    el ERP)."""
     if conv and conv.plataforma == "opisto":
         return str(conv.extra.get("galaxy_id") or "")
+    if conv and conv.plataforma == "francecasse":
+        return str(conv.extra.get("id_pieza") or "")
     return ""
 
 
@@ -394,7 +398,7 @@ class ChatsWidget(QWidget):
         lay.setContentsMargins(28, 24, 28, 24)
         self.btn_actualizar = Button("Actualizar", "secundario", lambda: self.actualizar())
         lay.addWidget(cabecera_modulo(
-            "Chats", "Conversaciones con clientes de WhatsApp (respond.io) y eBay en un solo "
+            "Chats", "Conversaciones con clientes de todas las plataformas en un solo "
                      "sitio. Se actualiza cada 5 minutos.", [self.btn_actualizar]))
 
         # Pestañas: la bandeja y WhatsApp Web (este se crea al abrirlo por primera vez).
@@ -757,8 +761,12 @@ class ChatsWidget(QWidget):
         id_pieza = id_pieza_de(conv)
         if id_pieza:
             partes.append(f"<a href='erp:'>ID {html.escape(id_pieza)}</a>")
-        if conv.referencia:
-            ref = html.escape(conv.referencia)
+        referencia = conv.referencia or ""
+        if id_pieza and referencia.startswith(f"ID {id_pieza}"):
+            # El ID ya sale como enlace: no repetirlo (Opisto y FranceCasse lo llevan).
+            referencia = referencia[len(f"ID {id_pieza}"):].lstrip(" ·")
+        if referencia:
+            ref = html.escape(referencia)
             partes.append(f"<a href='tel:'>{ref}</a>" if telefono else ref)
         if conv.estado_plataforma:
             partes.append(html.escape(conv.estado_plataforma))
@@ -859,8 +867,8 @@ class ChatsWidget(QWidget):
                              "saldrá de la bandeja.")
         elif archivar:
             titulo, texto = ("Archivar conversación",
-                             f"Se archivará la conversación con {conv.cliente} en Ecooparts y "
-                             "saldrá de la bandeja.")
+                             f"Se archivará la conversación con {conv.cliente} en "
+                             f"{nombre_plataforma(conv.plataforma)} y saldrá de la bandeja.")
         else:
             titulo, texto = ("Cerrar conversación",
                              f"Se cerrará la conversación con {conv.cliente} en respond.io y "
