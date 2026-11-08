@@ -60,11 +60,12 @@ class ResultadoActualizacion:
 
 def _fabricas() -> list[tuple[str, Callable[[], ConectorChat]]]:
     """(nombre, crear) de cada plataforma. ``crear`` lanza si faltan credenciales."""
-    from src.chats import ebay, ecooparts, ovoko, respondio
+    from src.chats import ebay, ecooparts, ovoko, recambiofacil, respondio
     return [("WhatsApp (respond.io)", respondio.ConectorRespondio),
             ("eBay", ebay.ConectorEbay),
             ("Ecooparts", ecooparts.ConectorEcooparts),
-            ("Ovoko", ovoko.ConectorOvoko)]
+            ("Ovoko", ovoko.ConectorOvoko),
+            ("Recambiofacil", recambiofacil.ConectorRecambiofacil)]
 
 
 def conectores() -> tuple[list[ConectorChat], list[str]]:
@@ -329,11 +330,13 @@ def cerrar(clave: str, *, confirmado: bool, cache: CacheChats | None = None,
 ADJUNTOS_ENVIABLES = {"ebay": ("imagen",),
                       "respondio": ("imagen", "video", "audio", "archivo"),
                       "ecooparts": ("imagen", "archivo"),
-                      "ovoko": ("imagen", "archivo")}
+                      "ovoko": ("imagen", "archivo"),
+                      "recambiofacil": ("imagen", "archivo")}
 MAX_ADJUNTOS = {"ecooparts": 10, "ovoko": 10}   # el resto, 5
 FILTRO_ARCHIVOS = {
     "ecooparts": "Imágenes y PDF (*.jpg *.jpeg *.png *.gif *.webp *.pdf)",
     "ovoko": "Imágenes y PDF (*.jpg *.jpeg *.png *.gif *.webp *.pdf)",
+    "recambiofacil": "Imágenes y PDF (*.jpg *.jpeg *.png *.gif *.webp *.pdf)",
     "ebay": "Imágenes (*.jpg *.jpeg *.png *.gif *.webp)",
     "respondio": "Imágenes, vídeos, audios y PDF (*.jpg *.jpeg *.png *.webp *.mp4 *.3gp "
                  "*.mp3 *.ogg *.opus *.m4a *.aac *.amr *.pdf)",
@@ -566,3 +569,43 @@ def enviar_presupuesto(clave: str, presupuesto: dict, atendido_por: str, *,
     _resumir(conv, mensajes)
     cache.guardar()
     return f"{presupuesto.get('numero')} enviado: {len(enviados)} mensaje(s) y {len(urls)} foto(s)."
+
+
+def consultar_disponibilidad_rf(clave: str, *,
+                                cache: CacheChats | None = None,
+                                lista: list[ConectorChat] | None = None) -> dict:
+    """Consulta la disponibilitat de la peça d'una conversa de RF a l'ERP.
+
+    Retorna ``{disponible, estado, nombre, texto, imagenes}``.
+    ``texto`` és buit si la peça no és ALMACENADA (estado_id=4).
+    """
+    import src.crm.vo_client as vc
+    from src.crm.vo_presupuestos import _entero, es_mecanica, garantia_pieza
+    from src.marketplaces.erp import client as erp
+    cache = cache or CacheChats()
+    conv = _conversacion(cache, clave)
+    codigo = str(conv.extra.get("codigo_interno") or "").strip()
+    if not codigo:
+        raise ChatsError("Esta conversación no tiene código interno de ERP "
+                         "(el asunto debe contener «codigo interno: XXXXXX»).")
+    with httpx.Client(timeout=60) as cli:
+        sesion = vc.SesionVO()
+        pieza = erp.buscar_por_id(sesion, cli, codigo)
+        if pieza is None:
+            raise ChatsError(f"ERP: no se ha encontrado la pieza con ID {codigo}.")
+        ficha = erp.ficha_por_id(sesion, cli, codigo)
+    disponible = pieza.almacenada
+    pz_dict = {"nombre": pieza.nombre, "tipo_pieza_id": ficha.get("tipo_pieza_id")}
+    texto = ""
+    if disponible:
+        frase = f"Hola, le confirmamos que tenemos disponible la pieza *{pieza.nombre}*."
+        km = _entero(ficha.get("km"))
+        if es_mecanica(pz_dict, ficha) and km:
+            frase += f" Kilometraje: {km:,} km.".replace(",", ".")
+        garantia = garantia_pieza(pz_dict, ficha)
+        if garantia:
+            frase += f" Garantía: {garantia}."
+        texto = frase
+    return {"disponible": disponible, "estado": pieza.estado,
+            "nombre": pieza.nombre, "texto": texto,
+            "imagenes": ficha.get("imagenes", [])}

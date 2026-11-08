@@ -73,7 +73,7 @@ ORDENES = (ORDEN_RECIENTES, ORDEN_ANTIGUOS, ORDEN_PENDIENTES)
 _CLAVE_EQUIPO = "chats/equipo"
 _CLAVE_ORDEN = "chats/orden"
 _NOMBRE_PLATAFORMA = {"respondio": "WhatsApp", "ebay": "eBay", "ecooparts": "Ecooparts",
-                      "ovoko": "Ovoko"}
+                      "ovoko": "Ovoko", "recambiofacil": "Recambiofacil"}
 COLUMNAS = ("Plataforma", "Cliente", "Último mensaje", "Fecha", "Estado")
 
 
@@ -109,7 +109,7 @@ def ordenar_por(convs: list[Conversacion], orden: str) -> list[Conversacion]:
                   reverse=orden != ORDEN_ANTIGUOS)
 
 
-SOLO_PENDIENTES = ("ebay", "ecooparts")
+SOLO_PENDIENTES = ("ebay", "ecooparts", "ovoko", "recambiofacil")
 
 
 def oculta(c: Conversacion, mantener: str | None = None) -> bool:
@@ -171,9 +171,37 @@ def telefono_de(conv: Conversacion | None) -> str:
     return ref if ref.lstrip("+").replace(" ", "").isdigit() else ""
 
 
+def _cif_cache_path() -> Path:
+    from src.lib.credencials import appdata_dir
+    return appdata_dir() / "rf_cif_cache.json"
+
+
+def cif_de(conv: Conversacion | None) -> str:
+    """CIF guardado para esta conversación de Recambiofacil."""
+    if not conv or conv.plataforma != "recambiofacil":
+        return ""
+    import json
+    try:
+        datos = json.loads(_cif_cache_path().read_text(encoding="utf-8"))
+        return str(datos.get(conv.id_externo) or "")
+    except (OSError, ValueError):
+        return ""
+
+
+def guardar_cif_rf(conv_id: str, cif: str) -> None:
+    import json
+    path = _cif_cache_path()
+    try:
+        datos = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    except (OSError, ValueError):
+        datos = {}
+    datos[conv_id] = cif
+    path.write_text(json.dumps(datos), encoding="utf-8")
+
+
 def busqueda_vo(conv: Conversacion | None) -> str:
-    """Con qué se buscan sus presupuestos en VO: el teléfono (WhatsApp) o el
-    código de pedido «EP…» (Ecooparts; usuario 07/11/2026)."""
+    """Con qué se buscan sus presupuestos en VO: teléfono (WhatsApp), pedido
+    «EP…» (Ecooparts) o CIF (Recambiofacil)."""
     telefono = telefono_de(conv)
     if telefono:
         return telefono_vo(telefono)
@@ -181,6 +209,8 @@ def busqueda_vo(conv: Conversacion | None) -> str:
         from src.crm.vo_presupuestos import RE_PEDIDO_ECOOPARTS
         ref = (conv.referencia or "").strip()
         return ref if RE_PEDIDO_ECOOPARTS.match(ref) else ""
+    if conv and conv.plataforma == "recambiofacil":
+        return cif_de(conv)
     return ""
 
 
@@ -464,6 +494,9 @@ class ChatsWidget(QWidget):
         botones.addWidget(self.btn_aceptar_oferta)
         botones.addWidget(self.btn_rechazar_oferta)
         botones.addWidget(self.btn_contraoferta)
+        self.btn_disponibilitat_rf = Button("🔍 Disponibilitat peça", "secundario",
+                                            lambda: self.consultar_disponibilitat_rf())
+        botones.addWidget(self.btn_disponibilitat_rf)
         botones.addStretch(1)
         # eBay: imágenes (pedido 07/11/2026); WhatsApp cuando haya dónde alojarlas.
         self.btn_adjuntar = Button("Adjuntar…", "secundario",
@@ -639,7 +672,7 @@ class ChatsWidget(QWidget):
         (clic: copiar). Solo WhatsApp tiene teléfono."""
         telefono = telefono_de(conv)
         nombre = html.escape(conv.cliente)
-        if busqueda_vo(conv):
+        if busqueda_vo(conv) or conv.plataforma == "recambiofacil":
             nombre = f"<a href='vo:'>{nombre}</a>"
         self.titulo.setText(f"{nombre} · {nombre_plataforma(conv.plataforma)}")
         partes = []
@@ -659,9 +692,20 @@ class ChatsWidget(QWidget):
         if enlace.startswith("tel:") and telefono:
             QApplication.clipboard().setText(telefono)
             self.info.mostrar(f"Teléfono {telefono} copiado.", "ok")
-        elif enlace.startswith("vo:") and busqueda_vo(conv):
+        elif enlace.startswith("vo:"):
             # Pestaña «Presupuestos»: los del cliente en VO, con sus acciones.
-            self._abrir_presupuestos().buscar(busqueda_vo(conv), conv.cliente, conv.clave)
+            busqueda = busqueda_vo(conv)
+            if not busqueda and conv and conv.plataforma == "recambiofacil":
+                cif, ok = QInputDialog.getText(
+                    self, "CIF del cliente",
+                    f"Introduce el CIF/NIF de {conv.cliente}:")
+                if not ok or not cif.strip():
+                    return
+                cif = cif.strip().upper()
+                guardar_cif_rf(conv.id_externo, cif)
+                busqueda = cif
+            if busqueda:
+                self._abrir_presupuestos().buscar(busqueda, conv.cliente, conv.clave)
 
     def _hilo_cargado(self, clave: str, resultado) -> None:
         if clave != self.actual:
@@ -837,6 +881,10 @@ class ChatsWidget(QWidget):
         for btn in (self.btn_aceptar_oferta, self.btn_rechazar_oferta, self.btn_contraoferta):
             btn.setVisible(bool(self._negociacion_id))
             btn.setEnabled(hay_oferta)
+        hay_codigo_rf = bool(conv and conv.plataforma == "recambiofacil"
+                             and conv.extra.get("codigo_interno"))
+        self.btn_disponibilitat_rf.setVisible(hay_codigo_rf)
+        self.btn_disponibilitat_rf.setEnabled(hay_codigo_rf and not self._enviando)
         hay_algo = bool(self.respuesta.toPlainText().strip() or (
             service.admite_adjuntos(conv) and self._adjuntos_actuales()))
         listo = bool(conv and self.mensajes and hay_algo and not self._enviando)
@@ -929,6 +977,38 @@ class ChatsWidget(QWidget):
             self._botones()
 
         run_in_thread(service.fotos_erp, pieza, on_ok=listo, on_error=fallo)
+
+    def consultar_disponibilitat_rf(self) -> None:
+        conv = self._conv_actual()
+        if not conv:
+            return
+        clave = conv.clave
+        self.btn_disponibilitat_rf.setEnabled(False)
+        self.info.mostrar("Consultando disponibilidad en el ERP…", "info")
+
+        def listo(result: dict) -> None:
+            if result["disponible"]:
+                if result["texto"]:
+                    self.respuesta.setPlainText(result["texto"])
+                imagenes = result.get("imagenes") or []
+                if imagenes:
+                    self._anadir_adjuntos(imagenes, clave)
+                self.info.mostrar(
+                    f"Pieza disponible: {result['nombre']}."
+                    + (f" {len(imagenes)} foto(s) adjuntadas." if imagenes else ""),
+                    "ok")
+            else:
+                self.info.mostrar(
+                    f"Pieza NO disponible: {result['nombre']} "
+                    f"(estado: {result['estado']}).", "aviso")
+            self._botones()
+
+        def fallo(exc: BaseException) -> None:
+            self.info.mostrar(describir_error(exc), "error")
+            self._botones()
+
+        run_in_thread(service.consultar_disponibilidad_rf, clave,
+                      on_ok=listo, on_error=fallo)
 
     def quitar_adjuntos(self) -> None:
         self.adjuntos.pop(self.actual or "", None)

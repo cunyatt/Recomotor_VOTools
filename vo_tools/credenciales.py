@@ -70,6 +70,12 @@ CUENTAS: tuple[Cuenta, ...] = (
            ayuda="El correo y la contraseña con los que se entra en recomotor.rrr.lt "
                  "(no es el usuario de la API). Para los chats de Ovoko.",
            obligatorios=("email", "password")),
+    Cuenta("recambiofacil", "Recambiofacil (chat web)", "cred_recambiofacil.json",
+           (Campo("email", "Email de la web"), _CONTRASENA),
+           sesiones=("recambiofacil_sesion.json",),
+           ayuda="El correo y la contraseña con los que se entra en recambiofacil.com. "
+                 "Para los chats de Recambiofacil.",
+           obligatorios=("email", "password")),
     Cuenta("ebay", "eBay", "cred_ebay.json",
            (Campo("app_id", "App ID (Client ID)"),
             Campo("cert_id", "Cert ID (Client Secret)", secreto=True),

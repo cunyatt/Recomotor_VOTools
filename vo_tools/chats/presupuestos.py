@@ -62,6 +62,10 @@ def es_whatsapp(clave_conv: str) -> bool:
     return clave_conv.startswith("respondio:")
 
 
+def es_rf(clave_conv: str) -> bool:
+    return clave_conv.startswith("recambiofacil:")
+
+
 def reactivar(presupuesto_id) -> None:
     _con_vo(vp.reactivar, presupuesto_id)
 
@@ -164,13 +168,14 @@ class PresupuestosWidget(QWidget):
         self.btn_checkout.setEnabled(bool(p and p.get("checkout_id")))
         self.btn_reactivar.setEnabled(bool(p and not p.get("es_venta")))
         al_cliente = bool(p and self.clave_conv and not self._enviando)
-        # Ecooparts: solo la factura (no se mandan presupuestos; usuario 07/11/2026).
+        # Ecooparts: solo la factura. RF: PDF presupuesto y factura. WhatsApp: todo.
         whatsapp = es_whatsapp(self.clave_conv)
+        rf = es_rf(self.clave_conv)
         self.btn_enviar.setVisible(whatsapp or not self.clave_conv)
-        self.btn_pdf.setVisible(whatsapp or not self.clave_conv)
+        self.btn_pdf.setVisible(whatsapp or rf or not self.clave_conv)
         self.btn_enviar.setEnabled(al_cliente and whatsapp)
-        self.btn_pdf.setEnabled(al_cliente and whatsapp)
-        self.btn_factura.setEnabled(bool(al_cliente and p.get("es_venta")))
+        self.btn_pdf.setEnabled(al_cliente and (whatsapp or rf))
+        self.btn_factura.setEnabled(bool(al_cliente and (whatsapp or rf) and p.get("es_venta")))
 
     def abrir(self) -> None:
         p = self.seleccionado()
