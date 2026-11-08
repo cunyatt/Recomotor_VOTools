@@ -26,13 +26,16 @@ def _cerrar_qt(app) -> None:
     04/11/2026 con 469 pruebas en verde). Lo mismo que hace la app al cerrar."""
     import gc
 
-    from PySide6.QtCore import QCoreApplication, QEvent, QThreadPool
+    from PySide6.QtCore import QCoreApplication, QEvent, Qt, QThreadPool
     from PySide6.QtWidgets import QApplication
 
     QThreadPool.globalInstance().waitForDone(5000)
     for w in QApplication.topLevelWidgets():
         w.close()
-        w.deleteLater()
+        # Los desplegables (p. ej. el de un QCompleter) los borra su dueño: borrarlos
+        # aparte los borraba dos veces y Qt abortaba al salir (visto 07/11/2026).
+        if w.windowType() != Qt.WindowType.Popup:
+            w.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
     gc.collect()

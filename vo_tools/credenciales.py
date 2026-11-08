@@ -64,6 +64,18 @@ CUENTAS: tuple[Cuenta, ...] = (
            ayuda="El código que va en la dirección de PRO después de /id/."),
     Cuenta("ovoko", "Ovoko", "cred_ovoko.json",
            (_USUARIO, _CONTRASENA, Campo("user_token", "User token", secreto=True))),
+    Cuenta("ovoko_web", "Ovoko (chat web)", "cred_ovoko_web.json",
+           (Campo("email", "Email de la web"), _CONTRASENA),
+           sesiones=("ovoko_web_session.json",),
+           ayuda="El correo y la contraseña con los que se entra en recomotor.rrr.lt "
+                 "(no es el usuario de la API). Para los chats de Ovoko.",
+           obligatorios=("email", "password")),
+    Cuenta("recambiofacil", "Recambiofacil (chat web)", "cred_recambiofacil.json",
+           (Campo("email", "Email de la web"), _CONTRASENA),
+           sesiones=("recambiofacil_sesion.json",),
+           ayuda="El correo y la contraseña con los que se entra en recambiofacil.com. "
+                 "Para los chats de Recambiofacil.",
+           obligatorios=("email", "password")),
     Cuenta("ebay", "eBay", "cred_ebay.json",
            (Campo("app_id", "App ID (Client ID)"),
             Campo("cert_id", "Cert ID (Client Secret)", secreto=True),
@@ -76,6 +88,18 @@ CUENTAS: tuple[Cuenta, ...] = (
            sesiones=("cred_gmail_token.json",),
            ayuda="Cliente OAuth «Aplicación de escritorio» del proyecto de Google Cloud. "
                  "Después, en «Cancelaciones», pulsa «Conectar Gmail»."),
+    Cuenta("respondio", "respond.io (WhatsApp)", "cred_respondio.json",
+           (Campo("token", "Token de la Developer API", secreto=True),
+            Campo("space_id", "ID del espacio")),
+           ayuda="Solo en este PC (no va en el instalador): da acceso a todos los WhatsApp. "
+                 "Se crea en respond.io → Settings → Integrations → Developer API del espacio "
+                 "VO (224963).",
+           obligatorios=("token",)),
+    Cuenta("deepl", "DeepL (traducciones)", "cred_deepl.json",
+           (Campo("api_key", "Clave de la API", secreto=True),),
+           ayuda="Para traducir los chats. Se saca en deepl.com → Cuenta → Clave de API "
+                 "(las del plan gratuito acaban en :fx).",
+           obligatorios=("api_key",)),
     Cuenta("telegram", "Telegram (almacén)", "cred_telegram.json",
            (Campo("bot_token", "Token del bot", secreto=True),
             Campo("chat_id", "ID del grupo del almacén")),

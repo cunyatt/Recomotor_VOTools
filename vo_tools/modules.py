@@ -79,6 +79,11 @@ def _crear_ebay() -> QWidget:
     return EbayWidget()
 
 
+def _crear_chats() -> QWidget:
+    from vo_tools.chats.widget import ChatsWidget
+    return ChatsWidget()
+
+
 def _crear_ovoko() -> QWidget:
     from vo_tools.ovoko.widget import OvokoWidget
     return OvokoWidget()
@@ -117,6 +122,10 @@ MODULOS: tuple[ModuleDef, ...] = (
               "Pedidos cancelados por correo (Ovoko, B-Parts y RecambioFácil) y respuestas a "
               "las preguntas de recogida de B-Parts según el estado en Almacén.",
               crear=_crear_cancelaciones),
+    ModuleDef("chats", "Chats", "WhatsApp y eBay", "Plataformas", "mensaje", "Común",
+              "Conversaciones con clientes de WhatsApp (respond.io) y eBay en una sola "
+              "bandeja: leer y responder.",
+              crear=_crear_chats),
     ModuleDef("consultas_almacen", "Consultas almacén", "Telegram del almacén", "Almacén",
               "mensaje", "Común",
               "Enviar una consulta sobre una pieza (ID, nombre y ubicación) al grupo de "

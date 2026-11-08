@@ -100,3 +100,45 @@ def alternativas_almacenadas(sesion: vc.SesionVO, cli: httpx.Client, referencia:
     filas = _get(sesion, cli, {"page": 1, "ref": referencia.strip(),
                                "status": ESTADO_ALMACENADA})
     return [p for p in filas if p.almacenada and p.id_referencia_plataforma != str(excluir)]
+
+
+# --- Imágenes de la pieza (capturado de verdad 07/11/2026) ---------------------------
+# Primero la búsqueda (GET /piezas?search=<id plataforma>) y luego el detalle por
+# pieza.id: GET /piezas/{id} → {success, pieza: {..., vehiculo{km, matricula…},
+# imagenes[{url "vehiculos/<matrícula>/<id>/<n>.jpeg", principal}]}}. Las imágenes
+# son públicas en S3 (comprobado: 200 image/jpeg, sin CORP).
+URL_IMAGENES = "https://prometeo-erp.s3.amazonaws.com/prod/imgs/{}"
+
+
+def pieza_completa(sesion: vc.SesionVO, cli: httpx.Client, id_plataforma: str) -> dict | None:
+    """La ficha entera de ``GET /piezas/{id}`` (visto de verdad 08/11/2026: nombre,
+    referencia/2/3, ubicacion_string, precio_venta, pvp, estado_id, fecha_entrada,
+    observaciones, tipo_pieza_id, vehiculo{marca_string, modelo_string, version,
+    matricula, bastidor, km}, imagenes[], logs[]). None si el ERP no la tiene."""
+    h = vc._headers(sesion, cli)
+    datos = cli.get(f"{BASE}/piezas", params={"page": "1", "search": str(id_plataforma)},
+                    headers=h, timeout=60).json()
+    filas = ((datos.get("data") or {}).get("piezas") or {}).get("rows") or []
+    fila = next((f for f in filas if str(f.get("id_referencia_plataforma")) == str(id_plataforma)),
+                None)
+    if fila is None:
+        return None
+    return cli.get(f"{BASE}/piezas/{fila['id']}", headers=h, timeout=60).json().get("pieza") or {}
+
+
+def imagenes_de(pieza: dict) -> list[str]:
+    """URLs públicas de las fotos de la ficha, la principal primero."""
+    imagenes = sorted(pieza.get("imagenes") or [], key=lambda i: not i.get("principal"))
+    return [URL_IMAGENES.format(i["url"]) for i in imagenes if i.get("url")]
+
+
+def ficha_por_id(sesion: vc.SesionVO, cli: httpx.Client, id_plataforma: str) -> dict:
+    """{imagenes: [URLs públicas, la principal primero], km: km del vehículo
+    (``vehiculo.km`` de la ficha) o None, tipo_pieza_id: tipo del ERP o None}.
+    Vacío si el ERP no tiene la pieza."""
+    pieza = pieza_completa(sesion, cli, id_plataforma)
+    if pieza is None:
+        return {"imagenes": [], "km": None, "tipo_pieza_id": None}
+    return {"imagenes": imagenes_de(pieza),
+            "km": (pieza.get("vehiculo") or {}).get("km"),
+            "tipo_pieza_id": pieza.get("tipo_pieza_id")}

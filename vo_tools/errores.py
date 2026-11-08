@@ -14,6 +14,7 @@ import src.marketplaces.pro.client as pro
 import src.marketplaces.ricambipro.client as rp
 import src.marketplaces.ebay.client as ebay
 import src.mensajeria.telegram as tg
+from src.chats import errores as chats_err
 from src.correo import gmail
 
 _SIN_CREDENCIALES: tuple[tuple[type[BaseException], str], ...] = (
@@ -43,6 +44,10 @@ def describir_error(exc: BaseException) -> str:
     if isinstance(exc, ebay.SinCredencialesEbayError):
         return f"{exc}\n\nPonlas en tu avatar → «Contraseñas…» → eBay."
     if isinstance(exc, ebay.EbayError):
+        return str(exc)
+    if isinstance(exc, chats_err.SinCredencialesChatError):
+        return f"{exc}\n\nPonlo en tu avatar → «Contraseñas…»."
+    if isinstance(exc, chats_err.ChatConectorError):
         return str(exc)
     if isinstance(exc, gmail.SinClienteGmailError):
         return (f"{exc}\n\nPon el ID y el secreto del cliente OAuth («Aplicación de "

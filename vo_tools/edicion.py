@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 
 # Claves de modules.py que todavía no se reparten.
+# «chats» ya va en el instalador (usuario 08/11/2026: todas las plataformas listas).
 MODULOS_FUERA_DEL_INSTALADOR: frozenset[str] = frozenset()
 
 

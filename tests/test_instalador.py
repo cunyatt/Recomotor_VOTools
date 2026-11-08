@@ -37,7 +37,7 @@ def test_empaquetar_solo_compartidas_y_cifrado(dirs):
 
 def test_restaurar_copia_solo_lo_que_falta(dirs):
     origen, destino, paquete = dirs
-    cb.empaquetar(origen, paquete)
+    cb.empaquetar(origen, paquete, ficheros=("cred_opisto.json", "cred_pro.json"))
     (destino / "cred_opisto.json").write_text("PROPIO", encoding="utf-8")
     (destino / cb._MARCA).write_text("9999", encoding="utf-8")  # ya restaurado uno más nuevo
     assert cb.restaurar(paquete, destino) == ["cred_pro.json"]
@@ -46,7 +46,7 @@ def test_restaurar_copia_solo_lo_que_falta(dirs):
 
 def test_restaurar_paquete_mas_nuevo_sobrescribe_y_apunta_version(dirs):
     origen, destino, paquete = dirs
-    cb.empaquetar(origen, paquete)
+    cb.empaquetar(origen, paquete, ficheros=("cred_opisto.json", "cred_pro.json"))
     (destino / "cred_opisto.json").write_text("VIEJO", encoding="utf-8")
     assert cb.restaurar(paquete, destino) == ["cred_opisto.json", "cred_pro.json"]
     assert "password" in (destino / "cred_opisto.json").read_text(encoding="utf-8")
@@ -76,6 +76,24 @@ def test_paquete_danado_o_ajeno_da_error_claro(dirs):
         cb.leer(paquete)
 
 
+def test_las_que_faltan_van_vacias_y_no_pisan_las_del_companero(dirs):
+    """Usuario 08/11/2026: si al PC que compila le falta alguna, va con los campos
+    vacíos (para rellenarla en «Contraseñas…»), sin pisar la que ya tenga otro PC."""
+    origen, destino, paquete = dirs
+    assert cb.empaquetar(origen, paquete) == ["cred_opisto.json", "cred_pro.json"]
+    contenido = cb.leer(paquete)
+    assert "cred_recambiofacil.json" in contenido["vacios"]
+    assert json.loads(contenido["ficheros"]["cred_recambiofacil.json"]) == {
+        "email": "", "password": ""}
+    assert "cred_actualizaciones.json" not in contenido["ficheros"]   # sin cuenta: no va
+    (destino / "cred_recambiofacil.json").write_text('{"email": "yo@x.com"}', encoding="utf-8")
+    copiados = cb.restaurar(paquete, destino)                 # paquete más nuevo
+    assert "cred_recambiofacil.json" not in copiados and "cred_ovoko_web.json" in copiados
+    assert "yo@x.com" in (destino / "cred_recambiofacil.json").read_text(encoding="utf-8")
+    assert json.loads((destino / "cred_ovoko_web.json").read_text(encoding="utf-8")) == {
+        k: "" for k in json.loads((destino / "cred_ovoko_web.json").read_text(encoding="utf-8"))}
+
+
 def test_sin_paquete_no_hace_nada(tmp_path):
     assert cb.restaurar(tmp_path / "no_existe.bin", tmp_path) == []
 
@@ -94,8 +112,13 @@ def test_las_compartidas_son_las_de_los_clientes():
     from vo_tools import actualizador
     nombres = {m._cred_path().name for m in (ec, fc, oc, ov, pro, rp)}
     import src.marketplaces.ebay.client as ebay
+    from src.chats import ovoko as ovoko_chat
+    from src.chats import recambiofacil as rf_chat
+    from src.chats import traduccion
     assert nombres | {actualizador.FICHERO_TOKEN, tg.FICHERO, gmail.FICHERO_CLIENTE,
-                       ebay.FICHERO} == set(cb.FICHEROS_COMPARTIDOS)
+                       ebay.FICHERO, traduccion.FICHERO,
+                       ovoko_chat.FICHERO_CRED, rf_chat.FICHERO_CRED} == set(
+                           cb.FICHEROS_COMPARTIDOS)
     assert vc._cred_path().name not in cb.FICHEROS_COMPARTIDOS
 
 
