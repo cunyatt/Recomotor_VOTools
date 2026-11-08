@@ -216,7 +216,8 @@ def test_registro_de_uso_botones_tareas_y_modulo(qapp, esperar_hilos, datos_ia_a
     assert boton["detalle"] == "Enviar" and boton["modulo"] == "chats"
     assert boton["pc"] == "PRUEBAS" and boton["version"]
     tareas = {e["detalle"]: e["resultado"] for e in eventos if e["evento"] == "tarea"}
-    assert tareas == {"consultar_pendientes": "ok", "falla": "ValueError"}
+    # Otras pruebas pueden dejar tareas en marcha que acaban aquí: solo cuentan las nuestras.
+    assert tareas["consultar_pendientes"] == "ok" and tareas["falla"] == "ValueError"
 
 
 def test_desactivado_no_registra_ni_recopila(monkeypatch):

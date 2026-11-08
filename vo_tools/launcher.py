@@ -236,6 +236,10 @@ class MainWindow(QMainWindow):
             self.acciones_auto[minutos] = accion
         menu.addSeparator()
         menu.addAction("Contraseñas…").triggered.connect(self.abrir_credenciales)
+        # Solo el admin (usuario 08/11/2026): clave, modelo e instrucciones del asistente.
+        from src.ia import agente_config
+        if agente_config.es_admin(usuario_actual()):
+            menu.addAction("Asistente de respuestas…").triggered.connect(self.abrir_asistente)
         menu.addAction("Buscar actualizaciones").triggered.connect(
             lambda: self.buscar_actualizaciones(manual=True))
         version = menu.addAction(f"{APP_NOMBRE} {__version__}")
@@ -243,6 +247,10 @@ class MainWindow(QMainWindow):
         return menu
 
     # --- Contraseñas ---------------------------------------------------------
+
+    def abrir_asistente(self) -> None:
+        from vo_tools.agente_dialogo import DialogoAsistente
+        DialogoAsistente(usuario_actual(), self).exec()
 
     def abrir_credenciales(self) -> None:
         from vo_tools.credenciales_dialogo import DialogoCredenciales

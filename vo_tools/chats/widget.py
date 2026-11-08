@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QPlainTextEdit,
+    QSizePolicy,
     QSplitter,
     QStyle,
     QStyledItemDelegate,
@@ -42,6 +43,7 @@ from PySide6.QtWidgets import (
 )
 
 from src.chats.cache import CacheChats
+from src.ia import agente_config, sugerir as ia_sugerir
 from src.chats import traduccion
 from src.chats.modelo import (
     ARCHIVO,
@@ -458,6 +460,10 @@ class ChatsWidget(QWidget):
         self.adjuntos: dict[str, list[str]] = {}   # imágenes por enviar, por conversación
         self._actualizando = False
         self._enviando = False
+        # Asistente de respuestas (fase 2, usuario 08/11/2026).
+        self._sugiriendo = False
+        self._sugerencias: dict[str, ia_sugerir.Sugerencia] = {}   # conversación → borrador
+        self._por_registrar: dict[str, str] = {}                   # conversación → enviado
         self._gestionando = False
         self._negociacion_id = ""
         self.nombres_agentes: dict[str, str] = {}          # id → nombre (respond.io)
@@ -580,6 +586,12 @@ class ChatsWidget(QWidget):
         clay.addWidget(self.respuesta)
         self.respuesta.mencion_elegida.connect(self._mencion_elegida)
         fila_adj = QHBoxLayout()
+        # Borrador del asistente (solo si el admin lo ha activado): va a la caja y una
+        # persona lo revisa antes de enviar.
+        self.btn_sugerir = Button("✨ Sugerir respuesta", "secundario",
+                                  lambda: self.sugerir_respuesta())
+        self.btn_sugerir.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        fila_adj.addWidget(self.btn_sugerir, 0, Qt.AlignmentFlag.AlignLeft)
         self.lbl_adjuntos = QLabel("", objectName="TextoSuave")
         self.lbl_adjuntos.setWordWrap(True)
         self.btn_quitar_adjuntos = Button("Quitar", "secundario", lambda: self.quitar_adjuntos())
@@ -1146,6 +1158,11 @@ class ChatsWidget(QWidget):
             self.respuesta.setStyleSheet("")
         traducir = service.hay_que_traducir(conv) and not comentando
         self.chk_traducir.setVisible(traducir)
+        self.btn_sugerir.setVisible(bool(conv) and not comentando
+                                    and agente_config.disponible())
+        self.btn_sugerir.setEnabled(bool(self.mensajes) and not self._sugiriendo
+                                    and not self._enviando)
+        self.btn_sugerir.setText("Pensando…" if self._sugiriendo else "✨ Sugerir respuesta")
         if traducir:
             self.chk_traducir.setText(
                 f"Enviar en {traduccion.nombre(str(conv.extra.get('idioma') or ''))}")
@@ -1339,6 +1356,7 @@ class ChatsWidget(QWidget):
             return
         self._enviando = True
         self._botones()
+        self._por_registrar[clave] = original or texto      # en castellano
         run_in_thread(service.enviar, clave, texto, confirmado=True,
                       visto_hasta=self.visto_hasta, forzar=forzar, adjuntos=list(rutas),
                       original=original, cache=self.cache,
@@ -1347,6 +1365,7 @@ class ChatsWidget(QWidget):
 
     def _enviado(self, clave: str, _mensaje: Mensaje) -> None:
         self._enviando = False
+        self._registrar_sugerencia(clave)
         self.borradores.pop(clave, None)
         self.adjuntos.pop(clave, None)
         self.conversaciones = ordenar(self.cache.conversaciones)
@@ -1360,6 +1379,55 @@ class ChatsWidget(QWidget):
         self._pintar_lista()
         self._botones()
         self.info.mostrar("Mensaje enviado.", "ok")
+
+    # --- Asistente de respuestas ------------------------------------------------
+    def sugerir_respuesta(self) -> None:
+        conv = self._conv_actual()
+        if conv is None or not self.mensajes or self._sugiriendo:
+            return
+        if self.respuesta.toPlainText().strip() and not components.confirmar(
+                self, "Sugerir respuesta", "¿Cambiar lo que has escrito por el borrador "
+                "del asistente?"):
+            return
+        self._sugiriendo = True
+        self._botones()
+        run_in_thread(ia_sugerir.sugerir, conv, list(self.mensajes),
+                      on_ok=lambda s, k=conv.clave: self._sugerida(k, s),
+                      on_error=self._fallo_sugerir)
+
+    def _sugerida(self, clave: str, sug: ia_sugerir.Sugerencia) -> None:
+        self._sugiriendo = False
+        self._botones()
+        if clave != self.actual:
+            return
+        self._sugerencias[clave] = sug
+        self.respuesta.setPlainText(sug.texto)
+        self.respuesta.setFocus()
+        if sug.pasar_a_persona:
+            self.info.mostrar("El asistente cree que esto lo tiene que llevar una persona"
+                              + (f": {sug.motivo}" if sug.motivo else "."), "aviso")
+        else:
+            parecidos = f" con {sug.ejemplos} respuestas parecidas" if sug.ejemplos else ""
+            self.info.mostrar(f"Borrador del asistente{parecidos}. Revísalo antes de enviar.",
+                              "info")
+
+    def _fallo_sugerir(self, exc: BaseException) -> None:
+        self._sugiriendo = False
+        self._botones()
+        self.info.mostrar(str(exc) if isinstance(exc, ia_sugerir.SugerirError)
+                          else describir_error(exc), "error")
+
+    def _registrar_sugerencia(self, clave: str) -> None:
+        """Si se pidió un borrador, guarda qué se envió al final (para medir)."""
+        enviado = self._por_registrar.pop(clave, "")
+        sug = self._sugerencias.pop(clave, None)
+        conv = self.cache.conversacion(clave)
+        if sug is None or conv is None or not enviado:
+            return
+        try:
+            ia_sugerir.registrar_envio(sug, conv, self.cache.mensajes.get(clave, []), enviado)
+        except Exception:  # noqa: BLE001 — la medida nunca frena el chat
+            pass
 
     def _fallo_envio(self, clave: str, exc: BaseException) -> None:
         self._enviando = False

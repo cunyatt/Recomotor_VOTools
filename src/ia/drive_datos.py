@@ -31,7 +31,8 @@ from typing import Callable
 
 import httpx
 
-from src.ia.almacen import TIPOS, Almacen, almacen as almacen_app
+from src.ia import agente_config
+from src.ia.almacen import REMOTOS, TIPOS, Almacen, almacen as almacen_app
 
 API = "https://www.googleapis.com/drive/v3"
 SUBIDA = "https://www.googleapis.com/upload/drive/v3/files"
@@ -51,7 +52,9 @@ def _leer_registro(alm: Almacen) -> dict:
     except (OSError, ValueError):
         datos = {}
     return {"carpetas": dict(datos.get("carpetas") or {}),
-            "ficheros": dict(datos.get("ficheros") or {})}
+            "ficheros": dict(datos.get("ficheros") or {}),
+            "remotos": dict(datos.get("remotos") or {}),       # clave → modifiedTime
+            "agente": dict(datos.get("agente") or {})}         # nombre → id en Drive
 
 
 def _guardar_registro(alm: Almacen, registro: dict) -> None:
@@ -83,27 +86,58 @@ def _carpeta(cli: httpx.Client, cab: dict, nombre: str, padre: str | None) -> st
     return str(creada["id"])
 
 
-def _subir_nuevo(cli: httpx.Client, cab: dict, ruta: Path, padre: str) -> str:
+def _subir_bytes(cli: httpx.Client, cab: dict, nombre: str, contenido: bytes,
+                 padre: str) -> dict:
     limite = "votools" + uuid.uuid4().hex
-    meta = json.dumps({"name": ruta.name, "parents": [padre], "mimeType": "text/plain"})
+    meta = json.dumps({"name": nombre, "parents": [padre], "mimeType": "text/plain"})
     cuerpo = (f"--{limite}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n"
               f"--{limite}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n").encode() \
-        + ruta.read_bytes() + f"\r\n--{limite}--\r\n".encode()
-    datos = _comprobar(cli.post(SUBIDA, params={"uploadType": "multipart", "fields": "id"},
-                                headers={**cab, "Content-Type": f"multipart/related; boundary={limite}"},
-                                content=cuerpo, timeout=_TIMEOUT), f"no se sube {ruta.name}")
-    return str(datos["id"])
+        + contenido + f"\r\n--{limite}--\r\n".encode()
+    return _comprobar(cli.post(SUBIDA, params={"uploadType": "multipart", "fields": "id,modifiedTime"},
+                               headers={**cab, "Content-Type": f"multipart/related; boundary={limite}"},
+                               content=cuerpo, timeout=_TIMEOUT), f"no se sube {nombre}")
+
+
+def _actualizar_bytes(cli: httpx.Client, cab: dict, nombre: str, contenido: bytes,
+                      fid: str) -> dict | None:
+    """None si en Drive ya no está (borrado a mano): entonces se sube de nuevo."""
+    r = cli.patch(f"{SUBIDA}/{fid}", params={"uploadType": "media", "fields": "id,modifiedTime"},
+                  headers={**cab, "Content-Type": "text/plain; charset=UTF-8"},
+                  content=contenido, timeout=_TIMEOUT)
+    if r.status_code == 404:
+        return None
+    return _comprobar(r, f"no se actualiza {nombre}")
+
+
+def _subir_nuevo(cli: httpx.Client, cab: dict, ruta: Path, padre: str) -> str:
+    return str(_subir_bytes(cli, cab, ruta.name, ruta.read_bytes(), padre)["id"])
 
 
 def _actualizar(cli: httpx.Client, cab: dict, ruta: Path, fid: str) -> bool:
-    """False si en Drive ya no está (borrado a mano): entonces se sube de nuevo."""
-    r = cli.patch(f"{SUBIDA}/{fid}", params={"uploadType": "media", "fields": "id"},
-                  headers={**cab, "Content-Type": "text/plain; charset=UTF-8"},
-                  content=ruta.read_bytes(), timeout=_TIMEOUT)
-    if r.status_code == 404:
-        return False
-    _comprobar(r, f"no se actualiza {ruta.name}")
-    return True
+    return _actualizar_bytes(cli, cab, ruta.name, ruta.read_bytes(), fid) is not None
+
+
+def _listar(cli: httpx.Client, cab: dict, q: str,
+            campos: str = "files(id,name,modifiedTime)") -> list[dict]:
+    salida, pagina = [], None
+    while True:
+        params = {"q": q, "fields": f"nextPageToken,{campos}", "pageSize": "1000",
+                  "spaces": "drive"}
+        if pagina:
+            params["pageToken"] = pagina
+        datos = _comprobar(cli.get(f"{API}/files", headers=cab, params=params, timeout=_TIMEOUT),
+                           "no se puede listar la carpeta")
+        salida += datos.get("files") or []
+        pagina = datos.get("nextPageToken")
+        if not pagina:
+            return salida
+
+
+def _bajar(cli: httpx.Client, cab: dict, fid: str, nombre: str) -> bytes:
+    r = cli.get(f"{API}/files/{fid}", params={"alt": "media"}, headers=cab, timeout=_TIMEOUT)
+    if r.status_code != 200:
+        raise DriveDatosError(f"Google Drive: no se baja {nombre} (HTTP {r.status_code}).")
+    return r.content
 
 
 def sincronizar(cli: httpx.Client, token: Callable[[httpx.Client], str],
@@ -144,14 +178,119 @@ def sincronizar(cli: httpx.Client, token: Callable[[httpx.Client], str],
     return subidos
 
 
-def sincronizar_ahora() -> int:
-    """Lo que lanza VOTools cada rato. Sin permiso de Drive en este PC, no hace nada
-    (los datos esperan en local hasta que se conecte Gmail con Drive)."""
+def traer(cli: httpx.Client, token: Callable[[httpx.Client], str],
+          alm: Almacen | None = None) -> int:
+    """Baja lo que no es de este PC: la configuración del asistente (``agente/``) y los
+    ejemplos de los demás PCs (para buscar respuestas parecidas). Solo lo que ha
+    cambiado desde la última vez. Devuelve cuántos ficheros."""
+    alm = alm or almacen_app()
+    registro = _leer_registro(alm)
+    cab = {"Authorization": f"Bearer {token(cli)}"}
+    carpetas, remotos = registro["carpetas"], registro["remotos"]
+    bajados = 0
+
+    def al_dia(clave: str, f: dict, destino: Path) -> bool:
+        return remotos.get(clave) == f.get("modifiedTime") and destino.is_file()
+
+    try:
+        if "raiz" not in carpetas:
+            carpetas["raiz"] = _carpeta(cli, cab, CARPETA_RAIZ, None)
+        if "agente" not in carpetas:
+            carpetas["agente"] = _carpeta(cli, cab, agente_config.CARPETA, carpetas["raiz"])
+        for f in _listar(cli, cab, f"'{carpetas['agente']}' in parents and trashed=false"):
+            if f["name"] not in (agente_config.FICHERO_CONFIG, agente_config.FICHERO_INSTRUCCIONES):
+                continue
+            clave, destino = f"agente/{f['name']}", agente_config.carpeta(alm) / f["name"]
+            registro["agente"][f["name"]] = f["id"]
+            if al_dia(clave, f, destino):
+                continue
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_bytes(_bajar(cli, cab, f["id"], f["name"]))
+            remotos[clave] = f.get("modifiedTime")
+            bajados += 1
+        if "ejemplos" not in carpetas:
+            carpetas["ejemplos"] = _carpeta(cli, cab, "ejemplos", carpetas["raiz"])
+        meses = _listar(cli, cab, f"'{carpetas['ejemplos']}' in parents and "
+                                  f"mimeType='{_CARPETA_MIME}' and trashed=false", "files(id,name)")
+        for mes in meses:
+            for f in _listar(cli, cab, f"'{mes['id']}' in parents and trashed=false"):
+                if f["name"].endswith(f"_{alm.pc}.jsonl"):
+                    continue                      # los de este PC ya están en local
+                clave = f"ejemplos/{f['name']}"
+                destino = alm.raiz / REMOTOS / "ejemplos" / f["name"]
+                if al_dia(clave, f, destino):
+                    continue
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                destino.write_bytes(_bajar(cli, cab, f["id"], f["name"]))
+                remotos[clave] = f.get("modifiedTime")
+                bajados += 1
+    finally:
+        _guardar_registro(alm, registro)
+    return bajados
+
+
+def publicar_agente(cli: httpx.Client, token: Callable[[httpx.Client], str],
+                    cfg: agente_config.Config, instrucciones: str,
+                    alm: Almacen | None = None) -> None:
+    """El admin guarda la configuración: a Drive (para todos) y a la copia local."""
+    alm = alm or almacen_app()
+    registro = _leer_registro(alm)
+    cab = {"Authorization": f"Bearer {token(cli)}"}
+    carpetas = registro["carpetas"]
+    contenidos = {
+        agente_config.FICHERO_CONFIG:
+            json.dumps(agente_config.a_json(cfg), ensure_ascii=False, indent=2).encode("utf-8"),
+        agente_config.FICHERO_INSTRUCCIONES: instrucciones.encode("utf-8"),
+    }
+    try:
+        if "raiz" not in carpetas:
+            carpetas["raiz"] = _carpeta(cli, cab, CARPETA_RAIZ, None)
+        if "agente" not in carpetas:
+            carpetas["agente"] = _carpeta(cli, cab, agente_config.CARPETA, carpetas["raiz"])
+        if not registro["agente"]:
+            for f in _listar(cli, cab, f"'{carpetas['agente']}' in parents and trashed=false"):
+                registro["agente"][f["name"]] = f["id"]
+        for nombre, contenido in contenidos.items():
+            fid = registro["agente"].get(nombre)
+            datos = _actualizar_bytes(cli, cab, nombre, contenido, fid) if fid else None
+            if datos is None:
+                datos = _subir_bytes(cli, cab, nombre, contenido, carpetas["agente"])
+            registro["agente"][nombre] = str(datos["id"])
+            registro["remotos"][f"agente/{nombre}"] = datos.get("modifiedTime")
+    finally:
+        _guardar_registro(alm, registro)
+    agente_config.guardar_local(cfg, instrucciones, alm)
+
+
+def _sesion_drive():
     from src.chats import drive
     from src.correo import gmail
+    if not drive.disponible():
+        return None
+    return gmail.SesionGmail()
+
+
+def sincronizar_ahora() -> int:
+    """Lo que lanza VOTools cada rato: sube lo de este PC y baja la configuración del
+    asistente y los ejemplos de los demás. Sin permiso de Drive en este PC, no hace
+    nada (los datos esperan en local hasta que se conecte Gmail con Drive)."""
     from src.ia.almacen import desactivado
-    if desactivado() or not drive.disponible():
+    if desactivado():
         return 0
-    sesion = gmail.SesionGmail()
+    sesion = _sesion_drive()
+    if sesion is None:
+        return 0
     with httpx.Client(timeout=_TIMEOUT) as cli:
-        return sincronizar(cli, sesion.token)
+        try:
+            return sincronizar(cli, sesion.token)
+        finally:
+            traer(cli, sesion.token)
+
+
+def publicar_agente_ahora(cfg: agente_config.Config, instrucciones: str) -> None:
+    sesion = _sesion_drive()
+    if sesion is None:
+        raise DriveDatosError("Falta el permiso de Google Drive en este PC: en «Correos», pulsa "
+                              "«Conectar Gmail» y acepta Drive.")
+    with httpx.Client(timeout=_TIMEOUT) as cli:
+        publicar_agente(cli, sesion.token, cfg, instrucciones)
