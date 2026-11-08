@@ -1,5 +1,10 @@
-"""Sube a Google Drive los datos para la IA (``almacen``): carpeta ``VOTools_Memory``
-con ``ejemplos/`` y ``uso/`` dentro, un fichero por día y por PC.
+"""Sube a Google Drive los datos para la IA (``almacen``)::
+
+    VOTools_Memory/ejemplos/2026-11/2026-11-08_<PC>.jsonl
+    VOTools_Memory/uso/2026-11/2026-11-08_<PC>.jsonl
+
+Un fichero por día y por PC, en una carpeta por mes (usuario 08/11/2026: con uno por
+día y PC salen más de mil al año; así Drive se puede mirar y limpiar por meses).
 
 Mismo OAuth que Gmail y los adjuntos de Chats (``src.correo.gmail``, ámbito
 ``drive.file``: VOTools solo ve lo que crea él). Todos los PCs entran con la misma
@@ -123,9 +128,12 @@ def sincronizar(cli: httpx.Client, token: Callable[[httpx.Client], str],
             for ruta in pendientes:
                 clave = f"{tipo}/{ruta.name}"
                 tam = ruta.stat().st_size
+                mes = f"{tipo}/{ruta.name[:7]}"            # «2026-11-08_PC» → «2026-11»
+                if mes not in carpetas:
+                    carpetas[mes] = _carpeta(cli, cab, ruta.name[:7], carpetas[tipo])
                 fid = registro["ficheros"].get(clave, {}).get("id")
                 if not (fid and _actualizar(cli, cab, ruta, fid)):
-                    fid = _subir_nuevo(cli, cab, ruta, carpetas[tipo])
+                    fid = _subir_nuevo(cli, cab, ruta, carpetas[mes])
                 registro["ficheros"][clave] = {"id": fid, "tam": tam}
                 subidos += 1
     finally:

@@ -131,20 +131,27 @@ def test_recopilar_desde_chats_va_al_almacen_de_la_app(datos_ia_activos):
 
 class _DriveFalso:
     def __init__(self):
-        self.peticiones, self.ficheros, self.carpetas, self._n = [], {}, {}, 0
+        self.peticiones, self.ficheros, self.carpetas, self.padres, self._n = [], {}, {}, {}, 0
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         self.peticiones.append((req.method, req.url.path))
         assert req.headers["Authorization"] == "Bearer tok"
         if req.method == "GET":
-            nombre = req.url.params["q"].split("name='")[1].split("'")[0]
-            return httpx.Response(200, json={"files": [{"id": self.carpetas[nombre]}]
-                                             if nombre in self.carpetas else []})
+            q = req.url.params["q"]
+            nombre = q.split("name='")[1].split("'")[0]
+            padre = q.split(" in parents")[0].rsplit("'", 2)[1] if " in parents" in q else None
+            clave = (nombre, padre)
+            return httpx.Response(200, json={"files": [{"id": self.carpetas[clave]}]
+                                             if clave in self.carpetas else []})
         self._n += 1
         fid = f"f{self._n}"
         if req.method == "POST" and "upload" not in req.url.path:
-            self.carpetas[json.loads(req.content)["name"]] = fid
+            meta = json.loads(req.content)
+            self.carpetas[(meta["name"], (meta.get("parents") or [None])[0])] = fid
         elif req.method == "POST":
+            cuerpo = req.content.split(b'\r\n\r\n', 1)[1]
+            meta = json.loads(cuerpo.split(b'\r\n', 1)[0])
+            self.padres[fid] = meta["parents"][0]
             self.ficheros[fid] = req.content
         else:
             fid = req.url.path.rsplit("/", 1)[1]
@@ -159,7 +166,13 @@ def test_sincronizar_crea_carpetas_sube_nuevos_y_solo_lo_que_crece(tmp_path):
     falso = _DriveFalso()
     with httpx.Client(transport=httpx.MockTransport(falso)) as cli:
         assert drive_datos.sincronizar(cli, lambda _c: "tok", a) == 2
-        assert set(falso.carpetas) == {"VOTools_Memory", "ejemplos", "uso"}
+        nombres = {n: p for (n, p) in falso.carpetas}
+        assert sorted(n for n, _p in falso.carpetas) ==             ["2026-11", "2026-11", "VOTools_Memory", "ejemplos", "uso"]
+        raiz = falso.carpetas[("VOTools_Memory", None)]
+        assert nombres["ejemplos"] == raiz and nombres["uso"] == raiz
+        meses = {falso.carpetas[(n, p)] for n, p in falso.carpetas if n == "2026-11"}
+        assert set(falso.padres.values()) == meses              # cada fichero en su mes
+        assert {p for n, p in falso.carpetas if n == "2026-11"} ==             {falso.carpetas[("ejemplos", raiz)], falso.carpetas[("uso", raiz)]}
         falso.peticiones.clear()
         assert drive_datos.sincronizar(cli, lambda _c: "tok", a) == 0      # nada nuevo
         assert falso.peticiones == []
