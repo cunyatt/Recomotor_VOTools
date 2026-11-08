@@ -40,7 +40,7 @@ INTERVALOS_AUTO: tuple[tuple[int, str], ...] = (
     (0, "Desactivada"), (30, "Cada 30 minutos"), (60, "Cada hora"))
 MINUTOS_AUTO_DEFECTO = 30
 _CLAVE_AUTO = "pendientes/auto_minutos"
-_ANCHO_ABIERTO = 250
+_ANCHO_ABIERTO = 268
 _ANCHO_PLEGADO = 76
 
 
@@ -110,7 +110,7 @@ class MainWindow(QMainWindow):
         self._zona = QStackedWidget()
         contenedor = QWidget(objectName="Fondo")
         lay_zona = QVBoxLayout(contenedor)
-        lay_zona.setContentsMargins(40, 28, 40, 24)
+        lay_zona.setContentsMargins(48, 32, 48, 24)
         lay_zona.addWidget(self._zona)
         lay.addWidget(contenedor, 1)
         self.setCentralWidget(central)
@@ -162,7 +162,7 @@ class MainWindow(QMainWindow):
         self.menu.setCursor(Qt.CursorShape.PointingHandCursor)
         self.menu.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.menu.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.menu.setIconSize(QSize(20, 20))
+        self.menu.setIconSize(QSize(22, 22))
         self._delegado = _DelegadoMenu(self.menu)
         self.menu.setItemDelegate(self._delegado)
         seccion_actual = None
