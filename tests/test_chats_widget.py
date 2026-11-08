@@ -506,6 +506,29 @@ def test_francecasse_id_de_pieza_archivar_y_solo_pendientes(pantalla, monkeypatc
     assert not w.btn_adjuntar.isHidden() and w.btn_adjuntar.isEnabled()
 
 
+def test_francecasse_respondida_sale_al_cambiar_y_dice_respondida(pantalla, monkeypatch):
+    """Usuario 08/11/2026: con respuesta nuestra, desaparece al pasar a otra."""
+    from datetime import datetime, timezone
+    from src.chats.modelo import ENTRANTE, SALIENTE, Mensaje
+    from vo_tools.chats import service as srv
+    t = datetime(2026, 11, 8, 14, 0, tzinfo=timezone.utc)
+    a = Conversacion("francecasse", "1", "Ana", fecha_ultimo=t, ultima_direccion=ENTRANTE,
+                     estado_plataforma="Sin leer")
+    b = Conversacion("francecasse", "2", "Luc", fecha_ultimo=t, ultima_direccion=ENTRANTE,
+                     estado_plataforma="Sin leer")
+    srv._resumir(a, [Mensaje("fc-1", ENTRANTE, "hola", t),
+                     Mensaje("fc-2", SALIENTE, "buenos días", t.replace(minute=5))])
+    assert not a.pendiente and a.estado_plataforma == "Respondida"
+    w = pantalla
+    w.conversaciones = [a, b]
+    w.actual = a.clave
+    w._pintar_lista()
+    assert {c.id_externo for c in w.visibles} == {"1", "2"}     # la abierta se queda
+    w.actual = b.clave
+    w._pintar_lista()
+    assert [c.id_externo for c in w.visibles] == ["2"]          # al cambiar, fuera
+
+
 def test_el_chat_abre_las_imagenes_en_el_visor_y_lo_demas_fuera(pantalla, monkeypatch, tmp_path):
     from src.chats.modelo import ARCHIVO, ENTRANTE, IMAGEN, Adjunto, Mensaje
     from datetime import datetime, timezone

@@ -240,6 +240,11 @@ def _resumir(conv: Conversacion, mensajes: list[Mensaje]) -> None:
     # eBay: una oferta activa sigue pendiente aunque después le hayamos escrito.
     if conv.plataforma == "ebay" and any(m.original.get("negotiation_id") for m in mensajes):
         conv.ultima_direccion = ENTRANTE
+    # Opisto y FranceCasse ponen el estado ellos mismos: al responder, que no siga
+    # diciendo «Sin leer» / «Sin responder» hasta la próxima actualización.
+    if conv.plataforma in ("opisto", "francecasse"):
+        conv.estado_plataforma = ("Sin responder" if conv.ultima_direccion == ENTRANTE
+                                  else "Respondida")
 
 
 def ultimo_id(mensajes: list[Mensaje]) -> str:
