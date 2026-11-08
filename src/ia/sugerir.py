@@ -31,7 +31,7 @@ from typing import Any, Callable
 
 import httpx
 
-from src.chats.modelo import ENTRANTE, SALIENTE, Conversacion, Mensaje
+from src.chats.modelo import COMENTARIO, ENTRANTE, SALIENTE, Conversacion, Mensaje
 from src.ia import agente_config, almacen as alm_mod, buscar, ejemplos, precios
 from src.ia.anonimizar import CLIENTE, anonimizar
 
@@ -85,20 +85,37 @@ def _es_bot(m: Mensaje) -> bool:
 
 def _nombres(conv: Conversacion, mensajes: list[Mensaje]) -> tuple[list[str], list[str]]:
     clientes = [conv.cliente] + ([conv.referencia] if conv.plataforma == "respondio" else [])
-    agentes = sorted({m.autor for m in mensajes if m.direccion == SALIENTE and m.autor
-                      and m.autor not in ("VOTools", conv.cliente)})
+    agentes = sorted({m.autor for m in mensajes if m.direccion in (SALIENTE, COMENTARIO)
+                      and m.autor and m.autor not in ("VOTools", conv.cliente, "API",
+                                                      *ejemplos.AUTORES_AUTOMATICOS)})
     return clientes, agentes
 
 
+_CP_SUELTO = re.compile(r"(?<!\d)\d{5}(?!\d)")
+
+
+def _linea(m: Mensaje, clientes: list[str], agentes: list[str]) -> str:
+    texto = anonimizar((m.traduccion or m.texto).strip(), clientes, agentes)
+    if m.direccion == ENTRANTE:
+        return f"Cliente: {texto}"
+    if m.direccion == COMENTARIO:
+        # Notas internas: las de los agentes IA de respond.io («IA · Recepción · Tipo ·
+        # Nombre · CP · CIF · Ficha · Motivo…») resumen la ficha y la consulta.
+        return f"Nota interna (no la ve el cliente): {_CP_SUELTO.sub('[CP]', texto)}"
+    if ejemplos.es_automatico(m):
+        return f"{m.autor} de respond.io: {texto}"
+    return f"Nosotros: {texto}"
+
+
 def conversacion(conv: Conversacion, mensajes: list[Mensaje]) -> tuple[list[str], str, list[str]]:
-    """(líneas «Cliente: …» / «Nosotros: …» anonimizadas, texto del cliente por
-    contestar —para buscar parecidos—, textos originales del cliente —para el ERP—)."""
+    """(líneas «Cliente: …» / «Nosotros: …» / notas internas, anonimizadas; texto del
+    cliente por contestar —para buscar parecidos—; textos originales del cliente
+    —para el ERP—)."""
     clientes, agentes = _nombres(conv, mensajes)
-    hablados = [m for m in mensajes if m.direccion in (ENTRANTE, SALIENTE) and not _es_bot(m)
-                and (m.traduccion or m.texto).strip()][-MAX_MENSAJES:]
-    lineas = [f"{'Cliente' if m.direccion == ENTRANTE else 'Nosotros'}: "
-              f"{anonimizar((m.traduccion or m.texto).strip(), clientes, agentes)}"
-              for m in hablados]
+    hablados = [m for m in mensajes if m.direccion in (ENTRANTE, SALIENTE, COMENTARIO)
+                and not _es_bot(m) and (m.traduccion or m.texto).strip()][-MAX_MENSAJES:]
+    lineas = [_linea(m, clientes, agentes) for m in hablados]
+    hablados = [m for m in hablados if m.direccion != COMENTARIO]
     ultimo_nuestro = max((i for i, m in enumerate(hablados) if m.direccion == SALIENTE),
                          default=-1)
     por_contestar = [m for m in hablados[ultimo_nuestro + 1:] if m.direccion == ENTRANTE] or \
@@ -181,8 +198,10 @@ def contexto_erp(conv: Conversacion, textos_cliente: list[str]) -> str:
     except Exception as e:  # noqa: BLE001 — sin ERP también se puede redactar
         lineas.append(f"No se ha podido consultar el ERP ({type(e).__name__}): no confirmes stock.")
     if tipo == precios.DESCONOCIDO:
-        lineas.append("No sabemos si el cliente es profesional o particular: si pide precio, "
-                      "pregúntaselo y no des ningún precio todavía.")
+        # En WhatsApp la ficha (particular o empresa, nombre, CP, CIF) la piden los agentes
+        # IA de respond.io (usuario 08/11/2026): el asistente no la vuelve a pedir.
+        lineas.append("La ficha del cliente no dice si es profesional o particular: no des "
+                      "precio y no le pidas los datos de la ficha; lo resuelve una persona.")
     elif tipo is None:
         lineas.append("En esta plataforma el precio es el del anuncio: no des ningún precio.")
     else:

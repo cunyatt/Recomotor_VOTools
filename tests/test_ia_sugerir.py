@@ -293,7 +293,7 @@ def test_precio_segun_cliente_whatsapp_y_recambiofacil(monkeypatch):
     _erp_falso(monkeypatch, precio_alt="100")
     wa = Conversacion("respondio", "1", "Ana", referencia="+34600000000")
     texto = sugerir.contexto_erp(wa, ["¿Precio de la 03L198119?"])
-    assert "€" not in texto and "pregúntaselo" in texto                 # sin NombreEmpresa
+    assert "€" not in texto and "lo resuelve una persona" in texto      # sin NombreEmpresa
     wa.extra["empresa"] = "Particular"
     assert "precio para este cliente: 145,20 € IVA incluido" in         sugerir.contexto_erp(wa, ["03L198119"])                          # 100 × 1,20 × 1,21
     wa.extra["empresa"] = "Talleres Pepe SL"
@@ -313,3 +313,25 @@ def test_respondio_lee_nombre_empresa_del_contacto():
     assert respondio.campo_contacto({"custom_fields": [{"name": "nombre_empresa",
                                                         "value": None}]}, "nombre_empresa") == ""
     assert respondio.campo_contacto({}, "nombre_empresa") == ""
+
+
+def test_agentes_ia_de_respondio_contexto_si_ejemplo_no():
+    """Usuario 08/11/2026: los agentes IA de respond.io piden ficha y datos de la pieza.
+    Sus mensajes no son «respuestas del equipo»; sus notas internas sí sirven de contexto."""
+    from src.chats.modelo import COMENTARIO, SALIENTE
+    from src.ia import ejemplos
+    conv = Conversacion("respondio", "9", "Marta López", referencia="+34 611 222 333",
+                        extra={"empresa": "Particular"})
+    mensajes = [_m(1, ENTRANTE, "Hola, busco un faro", 0),
+                _m(2, SALIENTE, "¿Me indicas la matrícula?", 1, autor="Agente IA"),
+                _m(3, ENTRANTE, "1234KLM", 2),
+                _m(4, COMENTARIO, "IA · Recepción · Particular · Marta López · 08025 · Ficha OK · "
+                   "Motivo RECAMBIOS", 3, autor="Agente IA"),
+                _m(5, SALIENTE, "Buenos días Marta, lo miramos ahora", 4, autor="Pau Vidal")]
+    (e,) = ejemplos.construir(conv, mensajes)
+    assert e["id"].endswith(":m5") and e["respuesta"]["texto"] == "Buenos días [CLIENTE], lo miramos ahora"
+    lineas, _consulta, _orig = sugerir.conversacion(conv, mensajes)
+    assert lineas[1] == "Agente IA de respond.io: ¿Me indicas la matrícula?"
+    nota = next(l for l in lineas if l.startswith("Nota interna"))
+    assert "Marta" not in nota and "08025" not in nota and "[CP]" in nota and "RECAMBIOS" in nota
+    assert lineas[-1] == "Nosotros: Buenos días [CLIENTE], lo miramos ahora"

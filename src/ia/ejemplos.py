@@ -52,6 +52,16 @@ def _es_bot(m: Mensaje) -> bool:
     return m.texto.lstrip().startswith(_BOT) or (m.traduccion or "").lstrip().startswith(_BOT)
 
 
+# Autores que pone el conector de respond.io a lo que no escribe una persona del equipo
+# (``respondio._ORIGEN``): los agentes IA del propio respond.io, las automatizaciones
+# y las difusiones. Valen como contexto, pero no como «respuesta del equipo».
+AUTORES_AUTOMATICOS = ("Agente IA", "Automatización", "Difusión")
+
+
+def es_automatico(m: Mensaje) -> bool:
+    return m.autor in AUTORES_AUTOMATICOS
+
+
 def construir(conv: Conversacion, mensajes: list[Mensaje],
               agentes: list[str] | None = None) -> list[dict[str, Any]]:
     clientes = [conv.cliente]
@@ -60,7 +70,8 @@ def construir(conv: Conversacion, mensajes: list[Mensaje],
     nombres_agentes = sorted({*(agentes or []),
                               *(m.autor for m in mensajes
                                 if m.direccion == SALIENTE and m.autor
-                                and m.autor not in ("VOTools", conv.cliente))})
+                                and m.autor not in ("VOTools", conv.cliente, "API",
+                                                    *AUTORES_AUTOMATICOS))})
 
     def limpio(texto: str) -> str:
         return anonimizar(texto, clientes, nombres_agentes)
@@ -74,7 +85,8 @@ def construir(conv: Conversacion, mensajes: list[Mensaje],
     salida: list[dict[str, Any]] = []
     for i, m in enumerate(hablados):
         respuesta = _en_castellano(m)
-        if m.direccion != SALIENTE or not respuesta or m.id_externo.startswith("local-"):
+        if (m.direccion != SALIENTE or not respuesta or m.id_externo.startswith("local-")
+                or es_automatico(m)):
             continue                   # «local-»: provisional hasta releer el hilo
         antes = [x for x in hablados[max(0, i - MAX_CONTEXTO):i] if _en_castellano(x)]
         if not antes or antes[-1].direccion != ENTRANTE:
@@ -95,7 +107,7 @@ def construir(conv: Conversacion, mensajes: list[Mensaje],
             "plataforma": conv.plataforma,
             "idioma_cliente": idioma or "ES",
             "fecha": m.fecha.isoformat(),
-            "origen": "votools" if m.autor == "VOTools" else "plataforma",
+            "origen": "votools" if m.autor in ("VOTools", "API") else "plataforma",
             "contexto": contexto,
             "conversacion": conversacion,
             "respuesta": resp,
