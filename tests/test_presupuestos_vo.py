@@ -26,11 +26,20 @@ def test_de_venta_sin_presupuesto():
     assert pv.de_venta({"presupuesto_id": 5}) == pv.PresupuestoVO(5, "#5")
 
 
-def test_elegir_venta_prefiere_codigo_exacto():
+def test_elegir_venta_solo_codigo_exacto():
     ventas = RESPUESTA["data"]["ventas"]
     assert pv.elegir_venta(ventas, "EP14957173237")["id"] == 78038
-    assert pv.elegir_venta(ventas, "nada")["id"] == 1  # como los flujos: la primera
+    assert pv.elegir_venta(ventas, " ep14957173237 ")["id"] == 78038
+    assert pv.elegir_venta(ventas, "nada") is None
     assert pv.elegir_venta([], "x") is None
+
+
+def test_no_coge_una_venta_que_solo_contiene_el_codigo():
+    # Caso real 09/11/2026: buscar el Neryus 297275 devolvió solo una venta de
+    # Ecooparts de 2024 cuyo código contiene esos dígitos.
+    ventas = [{"id": 1, "codigo_pedido": "EP4352972758", "presupuesto_id": 10,
+               "presupuesto": {"id": 10, "numero": "PVO-2401899"}}]
+    assert pv.elegir_venta(ventas, "297275") is None
 
 
 @pytest.fixture

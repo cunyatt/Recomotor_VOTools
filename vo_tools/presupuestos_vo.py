@@ -47,12 +47,17 @@ def de_venta(venta: dict) -> PresupuestoVO | None:
 
 
 def elegir_venta(ventas: list[dict], codigo: str) -> dict | None:
-    """La búsqueda de VO es por texto: primero la venta con ese código de
-    pedido exacto; si ninguna lo tiene, la primera (como hacen los flujos)."""
+    """La venta con ese código de pedido exacto (o None).
+
+    La búsqueda de VO es por texto y devuelve también ventas que solo
+    contienen el código: Neryus 297275 trajo la venta de Ecooparts
+    EP4352972758 (09/11/2026). Coger «la primera» enseñaba un presupuesto
+    ajeno, así que sin coincidencia exacta no hay presupuesto."""
+    buscado = str(codigo).strip().upper()
     for v in ventas:
-        if str(v.get("codigo_pedido") or "").strip() == codigo:
+        if str(v.get("codigo_pedido") or "").strip().upper() == buscado:
             return v
-    return ventas[0] if ventas else None
+    return None
 
 
 def conocido(codigo: str) -> tuple[bool, PresupuestoVO | None]:
