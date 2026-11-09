@@ -487,12 +487,29 @@ def _rio_handler(vistos, contactos=(), canales=None, mensajes=(), estados=None):
                 {"id": 8, "firstName": "Sin", "lastName": "Equipo", "team": None},
                 {"id": 9, "firstName": "Clasificador", "lastName": "IA", "role": "agent",
                  "team": None}]})
+        if p == "/v2/space/channel":
+            return httpx.Response(200, json={"items": [
+                {"id": 299345, "name": "Whatsapp Business", "source": "whatsapp_business"}],
+                "pagination": {"next": None}})
+        if p == "/v2/space/channel/299345/template":
+            return httpx.Response(200, json={"items": [
+                {"id": 1, "name": "leads_centralita_llamadas", "languageCode": "es",
+                 "components": [{"type": "body", "text": "Buenas {{1}}"}]},
+                {"id": 2, "name": "mensajerecomotor", "languageCode": "es",
+                 "components": [{"type": "body", "text": "Hola, {{1}}\n\nEquipo Recomotor."}]}],
+                "pagination": {"next": None}})
         if p.endswith("/message"):
             return httpx.Response(200, json={"messageId": 555})
         if p.endswith("/conversation/assignee") or p.endswith("/conversation/status"):
             return httpx.Response(200, json={"contactId": int(p.split("id:")[1].split("/")[0])})
         return httpx.Response(404)
     return handler
+
+
+def _canal_reciente(horas=1, cid="1"):
+    """Canal con el último mensaje del cliente hace ``horas`` (ventana de 24 h)."""
+    hace = datetime.now(timezone.utc) - timedelta(hours=horas)
+    return {cid: [{"id": 299345, "lastIncomingMessageTime": int(hace.timestamp())}]}
 
 
 def _rio(dormidas=None):
@@ -553,7 +570,8 @@ def test_respondio_hilo_orden_autor_y_fecha_sin_status():
     assert [m.direccion for m in hilo] == [ENTRANTE, ENTRANTE, SALIENTE, COMENTARIO, SALIENTE]
     assert hilo[3].texto == "Mira esto {{@user.7}}" and hilo[3].autor == "Gerard Palau"
     assert all(a.fecha < b.fecha for a, b in zip(hilo, hilo[1:]))
-    assert vistos[0][2]["includeComments"] == "true"
+    lista = [v for v in vistos if v[1].endswith("/message/list")]
+    assert lista[0][2]["includeComments"] == "true"
 
 
 def test_respondio_fechas_de_entrantes_como_la_api_real():
@@ -571,9 +589,10 @@ def test_respondio_fechas_de_entrantes_como_la_api_real():
          "sender": {"source": "user", "userId": 7}},
         {"messageId": 1, "traffic": "incoming", "message": {"type": "text", "text": "Buenas"},
          "status": [], "sender": {"source": "contact"}}]
-    conv = Conversacion("respondio", "1", "Ana", fecha_ultimo=T0 + timedelta(hours=1),
-                        extra={"ultimo_entrante": (T0 + timedelta(minutes=30)).isoformat()})
-    with _cli(_rio_handler([], mensajes=mensajes)) as cli:
+    conv = Conversacion("respondio", "1", "Ana", fecha_ultimo=T0 + timedelta(hours=1))
+    canales = {"1": [{"id": 299345, "lastIncomingMessageTime":
+                      int((T0 + timedelta(minutes=30)).timestamp())}]}
+    with _cli(_rio_handler([], canales=canales, mensajes=mensajes)) as cli:
         hilo = _rio().mensajes(cli, conv)
     assert [m.id_externo for m in hilo] == ["1", "3", "4", "5"]
     assert hilo[0].fecha == T0 + timedelta(minutes=1)     # sin fecha: la del siguiente
@@ -611,7 +630,7 @@ def test_respondio_filtro_por_estado_abierto():
 
 def test_respondio_responder_y_429_reintenta():
     vistos, dormidas = [], []
-    with _cli(_rio_handler(vistos, estados=[429, 200])) as cli:
+    with _cli(_rio_handler(vistos, canales=_canal_reciente(), estados=[429, 200])) as cli:
         m = _rio(dormidas).responder(cli, Conversacion("respondio", "1", "Ana"), " Hola ")
     assert dormidas == [2.0]
     assert vistos[-1][1] == "/v2/contact/id:1/message"
@@ -890,3 +909,59 @@ def test_correo_del_cliente_aunque_lo_escriba_con_espacios():
     assert service.correo_en_mensajes([]) == ""
     assert service.RE_CORREO_VALIDO.match("rechnung@trave-kontor.de")
     assert not service.RE_CORREO_VALIDO.match("rechnung@trave-kontor .de")
+
+
+# --- Ventana de 24 h de WhatsApp (pedido 09/11/2026) --------------------------------
+
+def test_ventana_de_24h():
+    ahora = T0 + timedelta(days=3)
+    assert cr.ventana_cerrada(None, ahora)                          # nunca ha escrito
+    assert not cr.ventana_cerrada(ahora - timedelta(hours=23, minutes=59), ahora)
+    assert cr.ventana_cerrada(ahora - timedelta(hours=24, minutes=1), ahora)
+    assert cr.parametro_plantilla(" Tu pedido\n\nsale    hoy\t ") == "Tu pedido sale hoy"
+    with pytest.raises(ValueError):
+        cr.parametro_plantilla("  \n ")
+    with pytest.raises(ValueError):
+        cr.parametro_plantilla("x" * (cr.MAX_PARAMETRO + 1))
+
+
+def test_respondio_ventana_cerrada_envia_la_plantilla():
+    vistos = []
+    conv = Conversacion("respondio", "1", "Ana")
+    with _cli(_rio_handler(vistos, canales=_canal_reciente(horas=30))) as cli:
+        m = _rio().responder(cli, conv, "Ya tenemos la pieza.\nTe la enviamos hoy")
+    envio = [v for v in vistos if v[1] == "/v2/contact/id:1/message"]
+    assert len(envio) == 1
+    assert envio[0][3] == {"message": {"type": "whatsapp_template", "template": {
+        "name": "mensajerecomotor", "languageCode": "es",
+        "components": [{"type": "body", "text": "Hola, {{1}}\n\nEquipo Recomotor.",
+                        "parameters": [{"type": "text",
+                                        "text": "Ya tenemos la pieza. Te la enviamos hoy"}]}]}}}
+    assert m.texto == "Hola, Ya tenemos la pieza. Te la enviamos hoy\n\nEquipo Recomotor."
+    assert m.direccion == SALIENTE and m.id_externo == "555"
+    assert conv.extra["ultimo_entrante"]                            # releída al enviar
+
+
+def test_respondio_ventana_abierta_texto_normal_y_cerrada_sin_archivos(tmp_path):
+    vistos = []
+    with _cli(_rio_handler(vistos, canales=_canal_reciente(horas=23))) as cli:
+        _rio().responder(cli, Conversacion("respondio", "1", "Ana"), "Hola")
+    assert vistos[-1][3] == {"message": {"type": "text", "text": "Hola"}}
+    foto = tmp_path / "f.jpg"
+    foto.write_bytes(b"x")
+    vistos = []
+    with _cli(_rio_handler(vistos, canales=_canal_reciente(horas=30))) as cli:
+        with pytest.raises(ChatConectorError, match="24 h"):
+            _rio().responder(cli, Conversacion("respondio", "1", "Ana"), "", [foto])
+        with pytest.raises(ChatConectorError, match="24 h"):
+            _rio().enviar_imagenes_url(cli, Conversacion("respondio", "1", "Ana"), ["u"])
+    assert not [v for v in vistos if v[1].endswith("/message")]     # no sale nada
+
+
+def test_respondio_hilo_relee_la_ventana():
+    conv = Conversacion("respondio", "1", "Ana", extra={"ultimo_entrante": T0.isoformat()})
+    assert service.ventana_cerrada(conv)
+    with _cli(_rio_handler([], canales=_canal_reciente(horas=2))) as cli:
+        _rio().mensajes(cli, conv)
+    assert not service.ventana_cerrada(conv)                        # el cliente ha escrito
+    assert not service.ventana_cerrada(Conversacion("ebay", "1", "Hans"))

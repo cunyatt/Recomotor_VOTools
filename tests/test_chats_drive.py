@@ -117,6 +117,10 @@ class DriveFalso:
 
 def _rio_cli(vistos):
     def handler(req):
+        if req.url.path.endswith("/channels"):   # ventana de 24 h abierta
+            hace = datetime.now(timezone.utc) - timedelta(hours=1)
+            return httpx.Response(200, json={"items": [
+                {"id": 1, "lastIncomingMessageTime": int(hace.timestamp())}]})
         vistos.append((req.url.path, json.loads(req.content)))
         return httpx.Response(200, json={"messageId": len(vistos)})
     return httpx.Client(transport=httpx.MockTransport(handler))
@@ -169,7 +173,7 @@ def test_respondio_solo_archivo_y_validaciones(tmp_path):
 
 def test_admite_adjuntos_whatsapp_depende_de_drive(tmp_path):
     from vo_tools.chats import service
-    conv = Conversacion("respondio", "1", "Marc")
+    conv = Conversacion("respondio", "1", "Marc", extra={"ultimo_entrante": datetime.now(timezone.utc).isoformat()})
     assert not service.admite_adjuntos(conv)
     (tmp_path / gmail.FICHERO_CLIENTE).write_text(json.dumps(
         {"client_id": "c", "client_secret": "s"}))
@@ -177,3 +181,6 @@ def test_admite_adjuntos_whatsapp_depende_de_drive(tmp_path):
         {"refresh_token": "r", "scope": gmail.SCOPE}))
     assert service.admite_adjuntos(conv)
     assert service.admite_adjuntos(Conversacion("ebay", "a|1", "a"))
+    conv.extra["ultimo_entrante"] = (datetime.now(timezone.utc)
+                                     - timedelta(hours=25)).isoformat()
+    assert not service.admite_adjuntos(conv)          # ventana de 24 h cerrada
