@@ -44,6 +44,11 @@ NUESTRA_CUENTA = "ventaonline@recomotor.com"
 
 _RE_OVOKO_ASUNTO = re.compile(r"Pedido cancelado ID\s*(\d+)", re.I)
 _RE_OVOKO_CUERPO = re.compile(r"#\s*(\d{5,})")
+# ovoko.fr (real 07/11/2026): asunto «Orden 10154639 fue cancelado», cuerpo
+# «Orden ID 10154639 … RMT2788334 - Plage arrière couvre-bagages 68.64 EUR».
+_RE_OVOKO_FR_ASUNTO = re.compile(r"Orden\s+(\d{5,})\s+fue\s+cancelad", re.I)
+_RE_OVOKO_FR_CUERPO = re.compile(r"Orden\s+ID\s*(\d{5,})", re.I)
+_RE_OVOKO_FR_PIEZA = re.compile(r"\b[A-Z]{2,}\d+\s+-\s+(.+?)\s+\d+(?:[.,]\d+)?\s*EUR")
 _RE_BPARTS_ASUNTO = re.compile(r"^(?:\s*(?:re|rv|fwd?)\s*:\s*)*#\s*(\d+)\s*(.*)$", re.I)
 _RE_RF_ASUNTO = re.compile(r"anular un Pedido\s*-\s*(\d+)", re.I)
 _RE_RF_CUERPO = re.compile(r"siguiente pedido\s+(\d+)", re.I)
@@ -145,10 +150,16 @@ def analizar(plataforma: str, raw: bytes, *, gmail_id: str = "",
     c.copia = [d for d in _direcciones(msg["To"], msg["Cc"])
                if d != NUESTRA_CUENTA and d != c.responder_a]
     if plataforma == OVOKO:
-        m = _RE_OVOKO_ASUNTO.search(asunto) or _RE_OVOKO_CUERPO.search(_texto(msg))
+        texto = " ".join(_texto(msg).split())
+        m = (_RE_OVOKO_ASUNTO.search(asunto) or _RE_OVOKO_FR_ASUNTO.search(asunto)
+             or _RE_OVOKO_CUERPO.search(texto) or _RE_OVOKO_FR_CUERPO.search(texto))
         c.pedido = m.group(1) if m else ""
         categoria = BeautifulSoup(_html(msg), "html.parser").select_one("p.category")
-        c.pieza = categoria.get_text(strip=True) if categoria else ""
+        if categoria:
+            c.pieza = categoria.get_text(strip=True)
+        else:
+            m = _RE_OVOKO_FR_PIEZA.search(texto)
+            c.pieza = m.group(1).strip() if m else ""
     elif plataforma == BPARTS:
         m = _RE_BPARTS_ASUNTO.match(asunto)
         if m:
