@@ -14,7 +14,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QTextBrowser, QVBoxLayout, QWidget
 
 import src.crm.vo_client as vc
-from src.chats import medios
+from recomotor_conectors.chats import medios
 from src.crm import vo_presupuestos as vp
 from src.marketplaces.erp import client as erp
 from vo_tools.errores import describir_error

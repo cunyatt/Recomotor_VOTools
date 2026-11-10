@@ -101,20 +101,20 @@ def test_sin_paquete_no_hace_nada(tmp_path):
 def test_las_compartidas_son_las_de_los_clientes():
     """Si un cliente cambia el nombre de su fichero de credenciales, el paquete
     tiene que cambiar también."""
-    import src.marketplaces.ecooparts.client as ec
-    import src.marketplaces.francecasse.client as fc
-    import src.marketplaces.opisto.client as oc
+    import recomotor_conectors.marketplaces.ecooparts.client as ec
+    import recomotor_conectors.marketplaces.francecasse.client as fc
+    import recomotor_conectors.marketplaces.opisto.client as oc
     import src.marketplaces.ovoko.client as ov
     import src.marketplaces.pro.client as pro
     import src.marketplaces.ricambipro.client as rp
     import src.mensajeria.telegram as tg
-    from src.correo import gmail
+    from recomotor_conectors.correo import gmail
     from vo_tools import actualizador
     nombres = {m._cred_path().name for m in (ec, fc, oc, ov, pro, rp)}
-    import src.marketplaces.ebay.client as ebay
-    from src.chats import ovoko as ovoko_chat
-    from src.chats import recambiofacil as rf_chat
-    from src.chats import traduccion
+    import recomotor_conectors.marketplaces.ebay.client as ebay
+    from recomotor_conectors.chats import ovoko as ovoko_chat
+    from recomotor_conectors.chats import recambiofacil as rf_chat
+    from recomotor_conectors.chats import traduccion
     assert nombres | {actualizador.FICHERO_TOKEN, tg.FICHERO, gmail.FICHERO_CLIENTE,
                        ebay.FICHERO, traduccion.FICHERO,
                        ovoko_chat.FICHERO_CRED, rf_chat.FICHERO_CRED} == set(

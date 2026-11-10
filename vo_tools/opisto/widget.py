@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-import src.marketplaces.opisto.client as oc
+import recomotor_conectors.marketplaces.opisto.client as oc
 from vo_tools import formato
 from vo_tools.opisto import service
 from vo_tools.opisto.service import ClasifEnvioOpisto, ClasifParaPreparar

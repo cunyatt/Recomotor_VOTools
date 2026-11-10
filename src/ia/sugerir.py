@@ -31,9 +31,9 @@ from typing import Any, Callable
 
 import httpx
 
-from src.chats.modelo import COMENTARIO, ENTRANTE, SALIENTE, Conversacion, Mensaje
+from recomotor_conectors.chats.modelo import COMENTARIO, ENTRANTE, SALIENTE, Conversacion, Mensaje
 from src.ia import agente_config, almacen as alm_mod, buscar, ejemplos, precios
-from src.ia.anonimizar import CLIENTE, anonimizar
+from recomotor_conectors.anonimizar import CLIENTE, anonimizar
 
 BETAS = ["server-side-fallback-2026-07-01"]
 MAX_MENSAJES = 12

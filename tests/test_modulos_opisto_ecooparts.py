@@ -7,8 +7,8 @@ import pytest
 import src.flujos.marcar_enviado as me
 import src.flujos.subir_factura as sf
 import src.flujos.subir_factura_ecooparts as sfe
-import src.marketplaces.ecooparts.client as ec
-import src.marketplaces.opisto.client as oc
+import recomotor_conectors.marketplaces.ecooparts.client as ec
+import recomotor_conectors.marketplaces.opisto.client as oc
 from vo_tools import lote
 from vo_tools.ecooparts import service as s_ec
 from vo_tools.ecooparts.widget import EcoopartsWidget

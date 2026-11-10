@@ -27,8 +27,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.chats.modelo import ENTRANTE, SALIENTE, Conversacion, Mensaje
-from src.ia.anonimizar import anonimizar
+from recomotor_conectors.chats.modelo import ENTRANTE, SALIENTE, Conversacion, Mensaje
+from recomotor_conectors.anonimizar import anonimizar
 
 VERSION = 1
 MAX_CONTEXTO = 6          # mensajes de antes de la respuesta que van como contexto

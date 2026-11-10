@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from src.chats.modelo import ENTRANTE, Conversacion, Mensaje
+from recomotor_conectors.chats.modelo import ENTRANTE, Conversacion, Mensaje
 from src.ia import agente_config, almacen, buscar, drive_datos, sugerir
 
 T0 = datetime(2026, 11, 8, 9, 0, tzinfo=timezone.utc)
@@ -244,7 +244,7 @@ def test_admin_publica_y_otro_pc_lo_baja_con_los_ejemplos_ajenos(tmp_path):
 # --- Botón en Chats ------------------------------------------------------------------
 
 def test_boton_sugerir_solo_con_asistente_activo_y_rellena_la_caja(qapp, tmp_path, monkeypatch):
-    from src.chats import cache as ch
+    from recomotor_conectors.chats import cache as ch
     from vo_tools.chats import widget as w
 
     llamadas = []
@@ -314,7 +314,7 @@ def test_precio_segun_cliente_whatsapp_y_recambiofacil(monkeypatch):
 
 
 def test_respondio_lee_nombre_empresa_del_contacto():
-    from src.chats import respondio
+    from recomotor_conectors.chats import respondio
     c = {"custom_fields": [{"name": "cif", "value": "B1"},
                            {"name": "nombre_empresa", "value": " Particular "}]}
     assert respondio.campo_contacto(c, respondio.CAMPO_EMPRESA) == "Particular"
@@ -326,7 +326,7 @@ def test_respondio_lee_nombre_empresa_del_contacto():
 def test_agentes_ia_de_respondio_contexto_si_ejemplo_no():
     """Usuario 08/11/2026: los agentes IA de respond.io piden ficha y datos de la pieza.
     Sus mensajes no son «respuestas del equipo»; sus notas internas sí sirven de contexto."""
-    from src.chats.modelo import COMENTARIO, SALIENTE
+    from recomotor_conectors.chats.modelo import COMENTARIO, SALIENTE
     from src.ia import ejemplos
     conv = Conversacion("respondio", "9", "Marta López", referencia="+34 611 222 333",
                         extra={"empresa": "Particular"})

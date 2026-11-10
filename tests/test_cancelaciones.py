@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from src.correo import cancelaciones as cx
-from src.correo import gmail
+from recomotor_conectors.correo import gmail
 from vo_tools.cancelaciones import service
 
 FIX = Path(__file__).parent / "fixtures"

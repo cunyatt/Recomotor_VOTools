@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
-from src.chats.modelo import Conversacion
+from recomotor_conectors.chats.modelo import Conversacion
 
 MARGEN_PARTICULAR = Decimal("0.20")
 MARGEN_PROFESIONAL = Decimal("0.05")

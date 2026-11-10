@@ -6,9 +6,9 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
-from src.chats.modelo import COMENTARIO, ENTRANTE, SALIENTE, Conversacion, Mensaje
+from recomotor_conectors.chats.modelo import COMENTARIO, ENTRANTE, SALIENTE, Conversacion, Mensaje
 from src.ia import almacen, drive_datos, ejemplos
-from src.ia.anonimizar import anonimizar
+from recomotor_conectors.anonimizar import anonimizar
 
 T0 = datetime(2026, 11, 8, 9, 0, tzinfo=timezone.utc)
 

@@ -9,6 +9,8 @@
 # Secretos del repo (Settings -> Secrets and variables -> Actions):
 #   CREDENCIALES_BIN_B64  assets/credenciales.bin en base64 (ver EMPAQUETADO_VOTools.md)
 #   RELEASES_TOKEN        token con permiso de escritura en cunyatt/VOTools-releases
+#   CONECTORES_TOKEN      token de SOLO LECTURA (Contents: Read) de cunyatt/recomotor-conectors,
+#                         el repo privado de los conectores que instala requirements.txt
 name: Publicar versión
 
 on:
@@ -58,6 +60,14 @@ jobs:
             "publicar=true" >> $env:GITHUB_OUTPUT
           }
           exit 0
+
+      - name: Acceso al repo privado de los conectores
+        if: steps.version.outputs.publicar == 'true'
+        env:
+          CONECTORES_TOKEN: ${{ secrets.CONECTORES_TOKEN }}
+        run: |
+          if (-not $env:CONECTORES_TOKEN) { throw "Falta el secreto CONECTORES_TOKEN." }
+          git config --global "url.https://x-access-token:$($env:CONECTORES_TOKEN)@github.com/cunyatt/recomotor-conectors.insteadOf" "https://github.com/cunyatt/recomotor-conectors"
 
       - name: Dependencias
         if: steps.version.outputs.publicar == 'true'

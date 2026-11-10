@@ -6,7 +6,7 @@
 Un fichero por día y por PC, en una carpeta por mes (usuario 08/11/2026: con uno por
 día y PC salen más de mil al año; así Drive se puede mirar y limpiar por meses).
 
-Mismo OAuth que Gmail y los adjuntos de Chats (``src.correo.gmail``, ámbito
+Mismo OAuth que Gmail y los adjuntos de Chats (``recomotor_conectors.correo.gmail``, ámbito
 ``drive.file``: VOTools solo ve lo que crea él). Todos los PCs entran con la misma
 cuenta de Google (usuario 08/11/2026), así que todos ven la misma carpeta.
 La carpeta (``VOTools_Memory``, nombre del usuario 08/11/2026) la crea VOTools la
@@ -263,8 +263,8 @@ def publicar_agente(cli: httpx.Client, token: Callable[[httpx.Client], str],
 
 
 def _sesion_drive():
-    from src.chats import drive
-    from src.correo import gmail
+    from recomotor_conectors.chats import drive
+    from recomotor_conectors.correo import gmail
     if not drive.disponible():
         return None
     return gmail.SesionGmail()

@@ -29,7 +29,7 @@ import httpx
 import src.crm.vo_client as vc
 import src.flujos.marcar_enviado as me
 import src.flujos.subir_factura as sf
-import src.marketplaces.opisto.client as oc
+import recomotor_conectors.marketplaces.opisto.client as oc
 from src.flujos.marcar_enviado import _ClasifOpisto as ClasifEnvioOpisto
 from vo_tools.lote import (
     ESTADO_ERROR,

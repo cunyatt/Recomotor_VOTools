@@ -42,10 +42,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from src.chats.cache import CacheChats
+from recomotor_conectors.chats.cache import CacheChats
 from src.ia import agente_config, sugerir as ia_sugerir
-from src.chats import traduccion
-from src.chats.modelo import (
+from recomotor_conectors.chats import traduccion
+from recomotor_conectors.chats.modelo import (
     ARCHIVO,
     AUDIO,
     COMENTARIO,

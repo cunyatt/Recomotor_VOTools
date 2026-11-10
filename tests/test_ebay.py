@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 import httpx
 import pytest
 
-import src.marketplaces.ebay.client as eb
+import recomotor_conectors.marketplaces.ebay.client as eb
 from vo_tools import errores
 from vo_tools.ebay import service
 from vo_tools.lote import ConfirmacionRequeridaError

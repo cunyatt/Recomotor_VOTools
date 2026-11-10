@@ -7,13 +7,13 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-import src.marketplaces.ebay.client as eb
-from src.chats import cache as ch
-from src.chats import ebay as ce
-from src.chats import ebay_trading as et
-from src.chats import respondio as cr
-from src.chats.errores import ChatConectorError, SinCredencialesChatError
-from src.chats.modelo import COMENTARIO, ENTRANTE, SALIENTE, Capacidades, Conversacion, Mensaje
+import recomotor_conectors.marketplaces.ebay.client as eb
+from recomotor_conectors.chats import cache as ch
+from recomotor_conectors.chats import ebay as ce
+from recomotor_conectors.chats import ebay_trading as et
+from recomotor_conectors.chats import respondio as cr
+from recomotor_conectors.chats.errores import ChatConectorError, SinCredencialesChatError
+from recomotor_conectors.chats.modelo import COMENTARIO, ENTRANTE, SALIENTE, Capacidades, Conversacion, Mensaje
 from vo_tools.chats import service
 
 T0 = datetime(2026, 11, 7, 10, 0, tzinfo=timezone.utc)
@@ -27,16 +27,16 @@ def _cli(handler):
 @pytest.fixture(autouse=True)
 def _medios_en_tmp(monkeypatch, tmp_path):
     """Las imágenes de los chats nunca van a la carpeta real en las pruebas."""
-    from src.chats import medios, traduccion
+    from recomotor_conectors.chats import medios, traduccion
     monkeypatch.setattr(medios, "appdata_dir", lambda: tmp_path)
     monkeypatch.setattr(traduccion, "appdata_dir", lambda: tmp_path)   # sin clave de DeepL
-    from src.correo import gmail
+    from recomotor_conectors.correo import gmail
     monkeypatch.setattr(gmail, "appdata_dir", lambda: tmp_path)   # sin Google real
 
 
 def test_respondio_adjuntos_como_la_api_real():
     """Forma vista 07/11/2026: attachment{type, url, fileName, mimeType, size, ext}."""
-    from src.chats.respondio import _adjuntos, _texto
+    from recomotor_conectors.chats.respondio import _adjuntos, _texto
     msg = {"type": "attachment", "attachment": {"type": "audio", "url": "https://cdn.chatapi.net/a",
                                                 "fileName": "nota.ogg", "mimeType": "audio/ogg"}}
     (a,) = _adjuntos(msg)
@@ -49,7 +49,7 @@ def test_respondio_adjuntos_como_la_api_real():
 
 
 def test_tipo_adjunto():
-    from src.chats.modelo import tipo_adjunto
+    from recomotor_conectors.chats.modelo import tipo_adjunto
     assert tipo_adjunto("image") == "imagen"
     assert tipo_adjunto("", "https://i.ebayimg.com/x/foto.JPG?set=1") == "imagen"
     assert tipo_adjunto("", "clip.mov") == "video" and tipo_adjunto("", "", "audio/mpeg") == "audio"
@@ -57,8 +57,8 @@ def test_tipo_adjunto():
 
 
 def test_descargar_imagenes_solo_https_imagen_y_reutiliza(tmp_path):
-    from src.chats import medios
-    from src.chats.modelo import Adjunto
+    from recomotor_conectors.chats import medios
+    from recomotor_conectors.chats.modelo import Adjunto
     pedidas = []
 
     def handler(req):
@@ -449,7 +449,7 @@ def test_ebay_sin_credenciales(monkeypatch):
 
 
 def test_enviado_provisional_se_quita_al_llegar_el_real():
-    from src.chats.modelo import fusionar_mensajes
+    from recomotor_conectors.chats.modelo import fusionar_mensajes
     local = Mensaje("local-1", SALIENTE, "Sí, disponible", T0)
     real = Mensaje("777", SALIENTE, "Sí, disponible", T0 + timedelta(seconds=30))
     assert [m.id_externo for m in fusionar_mensajes([local], [real])] == ["777"]

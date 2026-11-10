@@ -12,8 +12,8 @@ from pathlib import Path
 import httpx
 
 import src.marketplaces.almacen.client as al
-import src.marketplaces.ecooparts.client as ec
-import src.marketplaces.opisto.client as oc
+import recomotor_conectors.marketplaces.ecooparts.client as ec
+import recomotor_conectors.marketplaces.opisto.client as oc
 import src.marketplaces.ricambipro.client as rp
 import src.crm.vo_client as vc
 
