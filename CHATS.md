@@ -47,8 +47,15 @@ sin el JSON original de las API) y `whatsapp_web\` (sesión de WhatsApp Web).
 
 ## Añadir una plataforma
 
-1. `src/chats/<plataforma>.py` con una clase que cumpla `ConectorChat`
-   (`src/chats/modelo.py`): `clave`, `nombre`, `capacidades`, `conversaciones(cli, desde)`,
+Desde el 10/11/2026 los conectores (`recomotor_conectors.chats`, los clientes de sesión de
+eBay/Ecooparts/Opisto/FranceCasse, `correo.gmail`, `credencials` y `anonimizar`) viven en el
+repo privado `cunyatt/recomotor-conectors`, compartido con la safata de xats. Los cambios se
+hacen allí con una etiqueta `vX.Y.Z` y luego se sube la versión en `requirements.txt`.
+Para desarrollar: `pip install -e ../recomotor-conectors --config-settings editable_mode=compat`
+(`compat` para que PyInstaller lo vea al compilar).
+
+1. En recomotor-conectors, `recomotor_conectors/chats/<plataforma>.py` con una clase que cumpla
+   `ConectorChat` (`recomotor_conectors/chats/modelo.py`): `clave`, `nombre`, `capacidades`, `conversaciones(cli, desde)`,
    `mensajes(cli, conv)`, `responder(cli, conv, texto)`. Si la plataforma da siempre la
    lista completa de abiertas, `instantanea = True`.
 2. Si faltan credenciales, lanzar `SinCredencialesChatError`; los demás fallos,
@@ -65,7 +72,7 @@ sin el JSON original de las API) y `whatsapp_web\` (sesión de WhatsApp Web).
 Lo que se sabe hoy. Siguiente paso de cada uno: buscar documentación oficial; si no hay,
 capturar (F12 / mitmproxy) cómo la web lee y envía los mensajes y revisar sus condiciones
 de uso antes de automatizar. Si solo avisan por correo, conector de Gmail (ya existe
-`src/correo/gmail.py`) en modo lectura con enlace al portal.
+`recomotor_conectors.correo.gmail`) en modo lectura con enlace al portal.
 
 | Portal | Qué se sabe | Siguiente paso |
 |---|---|---|

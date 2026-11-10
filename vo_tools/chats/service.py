@@ -22,10 +22,10 @@ import re
 
 import httpx
 
-from src.chats import drive, medios, traduccion
-from src.chats.cache import CacheChats
-from src.chats.errores import SinCredencialesChatError
-from src.chats.modelo import (
+from recomotor_conectors.chats import drive, medios, traduccion
+from recomotor_conectors.chats.cache import CacheChats
+from recomotor_conectors.chats.errores import SinCredencialesChatError
+from recomotor_conectors.chats.modelo import (
     COMENTARIO,
     ENTRANTE,
     SALIENTE,
@@ -62,7 +62,7 @@ class ResultadoActualizacion:
 
 def _fabricas() -> list[tuple[str, Callable[[], ConectorChat]]]:
     """(nombre, crear) de cada plataforma. ``crear`` lanza si faltan credenciales."""
-    from src.chats import ebay, ecooparts, francecasse, opisto, ovoko, recambiofacil, respondio
+    from recomotor_conectors.chats import ebay, ecooparts, francecasse, opisto, ovoko, recambiofacil, respondio
     return [("WhatsApp (respond.io)", respondio.ConectorRespondio),
             ("eBay", ebay.ConectorEbay),
             ("Ecooparts", ecooparts.ConectorEcooparts),
@@ -379,8 +379,8 @@ def ventana_cerrada(conv: Conversacion | None, ahora: datetime | None = None) ->
     (pedido 09/11/2026). El conector relee la hora al abrir el chat y al enviar."""
     if not conv or conv.plataforma != "respondio":
         return False
-    from src.chats import respondio
-    from src.chats.modelo import fecha_iso
+    from recomotor_conectors.chats import respondio
+    from recomotor_conectors.chats.modelo import fecha_iso
     return respondio.ventana_cerrada(fecha_iso(conv.extra.get("ultimo_entrante")), ahora)
 
 
@@ -597,7 +597,7 @@ def id_pieza_erp(conv: Conversacion | None) -> str:
     anuncio de Ecooparts; si no, vacío."""
     if not conv or conv.plataforma != "ecooparts":
         return ""
-    from src.chats import ecooparts
+    from recomotor_conectors.chats import ecooparts
     return ecooparts.id_pieza(conv)
 
 

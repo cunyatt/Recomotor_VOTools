@@ -14,7 +14,7 @@ import httpx
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
-import src.marketplaces.francecasse.client as fc
+import recomotor_conectors.marketplaces.francecasse.client as fc
 import src.flujos.marcar_enviado_francecasse as flujo
 
 

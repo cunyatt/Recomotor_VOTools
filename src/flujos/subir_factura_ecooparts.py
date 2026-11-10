@@ -29,7 +29,7 @@ from dataclasses import dataclass
 import httpx
 
 import src.crm.vo_client as vc
-import src.marketplaces.ecooparts.client as ec
+import recomotor_conectors.marketplaces.ecooparts.client as ec
 from src.flujos.marcar_enviado import _audit_log
 
 _LIMITE_DEFECTO = 20        # pedidos Enviado (els més recents) a revisar per defecte

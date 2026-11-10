@@ -6,16 +6,16 @@ dice qué ``set_Credenciales_*.bat`` hay que ejecutar, nunca un traceback.
 from __future__ import annotations
 
 import src.crm.vo_client as vc
-import src.marketplaces.ecooparts.client as ec
-import src.marketplaces.francecasse.client as fcc
-import src.marketplaces.opisto.client as oc
+import recomotor_conectors.marketplaces.ecooparts.client as ec
+import recomotor_conectors.marketplaces.francecasse.client as fcc
+import recomotor_conectors.marketplaces.opisto.client as oc
 import src.marketplaces.ovoko.client as ovoko
 import src.marketplaces.pro.client as pro
 import src.marketplaces.ricambipro.client as rp
-import src.marketplaces.ebay.client as ebay
+import recomotor_conectors.marketplaces.ebay.client as ebay
 import src.mensajeria.telegram as tg
-from src.chats import errores as chats_err
-from src.correo import gmail
+from recomotor_conectors.chats import errores as chats_err
+from recomotor_conectors.correo import gmail
 
 _SIN_CREDENCIALES: tuple[tuple[type[BaseException], str], ...] = (
     (vc.SinCredencialesVOError, "set_Credenciales_VO.bat"),

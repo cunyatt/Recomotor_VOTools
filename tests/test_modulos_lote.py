@@ -6,7 +6,7 @@ import inspect
 import pytest
 
 import src.flujos.marcar_enviado as me
-import src.marketplaces.francecasse.client as fc
+import recomotor_conectors.marketplaces.francecasse.client as fc
 import src.marketplaces.ovoko.client as ovoko
 import src.marketplaces.ricambipro.client as rp
 from vo_tools import lote

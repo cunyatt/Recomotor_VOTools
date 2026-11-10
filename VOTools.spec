@@ -22,6 +22,8 @@ else:
 
 # Los módulos de la app se importan al abrirlos (modules.py): se incluyen todos.
 hiddenimports = collect_submodules("vo_tools") + collect_submodules("src")
+# Connectors de xat (paquet recomotor-conectors): molts s'importen dins de funcions.
+hiddenimports += collect_submodules("recomotor_conectors")
 # El asistente de Chats importa el SDK de Claude solo al pedir un borrador.
 hiddenimports += collect_submodules("anthropic")
 

@@ -6,10 +6,10 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-from src.chats import cache as ch
-from src.chats import traduccion as tr
-from src.chats.errores import ChatConectorError
-from src.chats.modelo import ENTRANTE, SALIENTE, Capacidades, Conversacion, Mensaje, \
+from recomotor_conectors.chats import cache as ch
+from recomotor_conectors.chats import traduccion as tr
+from recomotor_conectors.chats.errores import ChatConectorError
+from recomotor_conectors.chats.modelo import ENTRANTE, SALIENTE, Capacidades, Conversacion, Mensaje, \
     fusionar_mensajes
 from vo_tools.chats import service
 
@@ -18,10 +18,10 @@ T0 = datetime(2026, 11, 7, 10, 0, tzinfo=timezone.utc)
 
 @pytest.fixture(autouse=True)
 def _aislado(monkeypatch, tmp_path):
-    from src.chats import medios
+    from recomotor_conectors.chats import medios
     monkeypatch.setattr(medios, "appdata_dir", lambda: tmp_path)
     monkeypatch.setattr(tr, "appdata_dir", lambda: tmp_path)
-    from src.correo import gmail
+    from recomotor_conectors.correo import gmail
     monkeypatch.setattr(gmail, "appdata_dir", lambda: tmp_path)
 
 

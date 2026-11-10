@@ -16,7 +16,7 @@ import httpx
 
 import src.crm.vo_client as vc
 import src.flujos.marcar_enviado_francecasse as ffc
-import src.marketplaces.francecasse.client as fc
+import recomotor_conectors.marketplaces.francecasse.client as fc
 from src.flujos.marcar_enviado import _audit_log
 from src.flujos.marcar_enviado_francecasse import _ClasifFC as ClasifFC
 from vo_tools.lote import (

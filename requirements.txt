@@ -6,3 +6,7 @@ cryptography>=42
 curl_cffi>=0.16
 # Asistente de respuestas de Chats (API de Claude).
 anthropic>=2.6,<3
+# Connectors de xat i de sessió (repo privat, compartit amb la safata de xats).
+# Els canvis es fan allà amb una etiqueta vX.Y.Z i aquí es puja la versió.
+# Per desenvolupar: pip install -e ../recomotor-conectors --config-settings editable_mode=compat
+recomotor-conectors @ git+https://github.com/cunyatt/recomotor-conectors.git@v0.1.0

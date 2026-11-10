@@ -5,7 +5,13 @@ RecomotorTools: PyInstaller para el `.exe` e Inno Setup para el instalador.
 
 ## Qué hace falta (solo en el PC que compila)
 
-- Python 3 con `pip install -r requirements-dev.txt` (lo hace el `.bat`).
+- Python 3 con `pip install -r requirements-dev.txt` (lo hace el `.bat`). Incluye el repo
+  privado `cunyatt/recomotor-conectors` (conectores de chat): hace falta git y acceso a
+  GitHub con esa cuenta, o tenerlo al lado y
+  `pip install -e ../recomotor-conectors --config-settings editable_mode=compat`
+  (sin `compat`, PyInstaller no ve el paquete y el `.exe` falla al arrancar).
+  Los compañeros que usan `VOTools_Setup.exe` no necesitan nada: va dentro del `.exe`.
+  En GitHub Actions lo instala el secreto `CONECTORES_TOKEN` (solo lectura).
 - [Inno Setup 7](https://jrsoftware.org/isdl.php) (el instalador x64 recomendado; el 6
   también sirve) para generar el instalador. Sin él se genera igualmente el `.exe` en
   `dist\VOTools\`.

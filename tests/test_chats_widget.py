@@ -5,8 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from src.chats import cache as ch
-from src.chats.modelo import ENTRANTE, SALIENTE, Conversacion, Mensaje
+from recomotor_conectors.chats import cache as ch
+from recomotor_conectors.chats.modelo import ENTRANTE, SALIENTE, Conversacion, Mensaje
 from vo_tools import edicion, modules
 from vo_tools.chats import widget as w
 
@@ -47,15 +47,15 @@ def test_ebay_respondida_desaparece_salvo_la_abierta():
 
 @pytest.fixture(autouse=True)
 def _medios_en_tmp(monkeypatch, tmp_path):
-    from src.chats import medios, traduccion
+    from recomotor_conectors.chats import medios, traduccion
     monkeypatch.setattr(medios, "appdata_dir", lambda: tmp_path)
     monkeypatch.setattr(traduccion, "appdata_dir", lambda: tmp_path)   # sin clave de DeepL
-    from src.correo import gmail
+    from recomotor_conectors.correo import gmail
     monkeypatch.setattr(gmail, "appdata_dir", lambda: tmp_path)   # sin Google real
 
 
 def test_html_de_adjuntos(tmp_path):
-    from src.chats.modelo import Adjunto
+    from recomotor_conectors.chats.modelo import Adjunto
     foto = tmp_path / "f.jpg"
     foto.write_bytes(b"x")
     m = Mensaje("1", ENTRANTE, "", T0, adjuntos=[
@@ -276,7 +276,7 @@ def test_whatsapp_web_se_crea_solo_al_abrir_su_pestana(pantalla, monkeypatch):
 
 
 def test_html_comentario_con_menciones():
-    from src.chats.modelo import COMENTARIO
+    from recomotor_conectors.chats.modelo import COMENTARIO
     m = Mensaje("c-1", COMENTARIO, "Mira <esto> {{@user.7}} y {{@user.9}}", T0, autor="Ana")
     html = w.html_hilo([m], {"7": "Gerard Palau"})
     assert "Comentario interno" in html and "@Gerard Palau" in html and "@usuario" in html
@@ -417,7 +417,7 @@ def test_ecooparts_como_ebay_y_archivar(qapp, tmp_path, monkeypatch):
 
 def test_factura_ebay_por_correo_con_el_pdf_de_vo(monkeypatch):
     from vo_tools.chats import presupuestos as pr
-    from src.correo import gmail
+    from recomotor_conectors.correo import gmail
     enviados = []
 
     class GmailFalso:
@@ -517,7 +517,7 @@ def test_francecasse_id_de_pieza_archivar_y_solo_pendientes(pantalla, monkeypatc
 def test_francecasse_respondida_sale_al_cambiar_y_dice_respondida(pantalla, monkeypatch):
     """Usuario 08/11/2026: con respuesta nuestra, desaparece al pasar a otra."""
     from datetime import datetime, timezone
-    from src.chats.modelo import ENTRANTE, SALIENTE, Mensaje
+    from recomotor_conectors.chats.modelo import ENTRANTE, SALIENTE, Mensaje
     from vo_tools.chats import service as srv
     t = datetime(2026, 11, 8, 14, 0, tzinfo=timezone.utc)
     a = Conversacion("francecasse", "1", "Ana", fecha_ultimo=t, ultima_direccion=ENTRANTE,
@@ -538,7 +538,7 @@ def test_francecasse_respondida_sale_al_cambiar_y_dice_respondida(pantalla, monk
 
 
 def test_el_chat_abre_las_imagenes_en_el_visor_y_lo_demas_fuera(pantalla, monkeypatch, tmp_path):
-    from src.chats.modelo import ARCHIVO, ENTRANTE, IMAGEN, Adjunto, Mensaje
+    from recomotor_conectors.chats.modelo import ARCHIVO, ENTRANTE, IMAGEN, Adjunto, Mensaje
     from datetime import datetime, timezone
     from vo_tools.chats import widget as wmod
     from vo_tools.ui import visor as vs

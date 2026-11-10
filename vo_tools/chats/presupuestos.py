@@ -61,7 +61,7 @@ def texto_correo_factura(codigo: str, pedido: str) -> tuple[str, str]:
 def enviar_factura_correo(p: dict, correo: str) -> str:
     """La factura de VO en PDF, desde ventaonline@recomotor.com (Gmail de VOTools)."""
     from src.correo import cancelaciones as cx
-    from src.correo import gmail
+    from recomotor_conectors.correo import gmail
     from vo_tools.chats import service
     correo = (correo or "").strip()
     if not service.RE_CORREO_VALIDO.match(correo):

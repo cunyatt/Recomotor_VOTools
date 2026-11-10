@@ -31,7 +31,7 @@ import httpx
 
 import src.crm.vo_client as vc
 import src.crm.vo_pedidos as vp
-import src.marketplaces.ebay.client as eb
+import recomotor_conectors.marketplaces.ebay.client as eb
 from vo_tools.lote import (
     ESTADO_ERROR,
     ESTADO_NO_VERIFICADO,

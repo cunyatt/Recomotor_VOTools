@@ -7,7 +7,7 @@ from datetime import datetime
 
 import httpx
 
-import src.marketplaces.opisto.client as oc
+import recomotor_conectors.marketplaces.opisto.client as oc
 import src.crm.vo_client as vc
 
 

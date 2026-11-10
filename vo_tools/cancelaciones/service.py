@@ -32,7 +32,7 @@ import src.marketplaces.almacen.client as al
 import src.marketplaces.erp.client as erp
 import src.mensajeria.telegram as tg
 from src.correo import cancelaciones as cx
-from src.correo import gmail
+from recomotor_conectors.correo import gmail
 from vo_tools.consultas_almacen.service import texto_mensaje
 from vo_tools.lote import (
     ESTADO_ERROR,

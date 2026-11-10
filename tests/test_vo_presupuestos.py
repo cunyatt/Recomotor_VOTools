@@ -112,9 +112,9 @@ def test_enviar_factura_por_url(tmp_path, monkeypatch):
 
     import httpx
 
-    from src.chats import cache as ch
-    from src.chats import respondio as rio
-    from src.chats.modelo import Conversacion
+    from recomotor_conectors.chats import cache as ch
+    from recomotor_conectors.chats import respondio as rio
+    from recomotor_conectors.chats.modelo import Conversacion
     from vo_tools.chats import service
     enviados = []
 
@@ -143,8 +143,8 @@ def test_enviar_factura_por_url(tmp_path, monkeypatch):
 def test_enviar_pdf_como_archivo_y_borra_el_temporal(tmp_path, monkeypatch):
     from datetime import datetime, timezone
 
-    from src.chats import cache as ch
-    from src.chats.modelo import SALIENTE, Capacidades, Conversacion, Mensaje
+    from recomotor_conectors.chats import cache as ch
+    from recomotor_conectors.chats.modelo import SALIENTE, Capacidades, Conversacion, Mensaje
     from vo_tools.chats import service
     monkeypatch.setattr(service.drive, "disponible", lambda: True)
     T = datetime(2026, 11, 7, tzinfo=timezone.utc)
@@ -198,8 +198,8 @@ def test_mecanica_por_tipo_de_pieza_no_por_nombre():
 def test_enviar_presupuesto_en_orden(tmp_path, monkeypatch):
     from datetime import datetime, timezone
 
-    from src.chats import cache as ch
-    from src.chats.modelo import SALIENTE, Capacidades, Conversacion, Mensaje
+    from recomotor_conectors.chats import cache as ch
+    from recomotor_conectors.chats.modelo import SALIENTE, Capacidades, Conversacion, Mensaje
     from src.marketplaces.erp import client as erp
     from vo_tools.chats import service
     monkeypatch.setattr(erp, "ficha_por_id", lambda s, c, ref: {

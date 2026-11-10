@@ -8,8 +8,8 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from src.chats import ecooparts as eco
-from src.chats.modelo import ENTRANTE, IMAGEN, SALIENTE
+from recomotor_conectors.chats import ecooparts as eco
+from recomotor_conectors.chats.modelo import ENTRANTE, IMAGEN, SALIENTE
 
 AHORA = datetime.now(timezone.utc)
 
@@ -169,8 +169,8 @@ def test_fotos_erp_se_bajan_para_adjuntar(tmp_path, monkeypatch):
 
 
 def test_sin_credenciales(monkeypatch, tmp_path):
-    from src.chats.errores import SinCredencialesChatError
-    from src.marketplaces.ecooparts import client as ec
+    from recomotor_conectors.chats.errores import SinCredencialesChatError
+    from recomotor_conectors.marketplaces.ecooparts import client as ec
     monkeypatch.setattr(ec, "_appdata_dir", lambda: tmp_path)
     with pytest.raises(SinCredencialesChatError):
         eco.ConectorEcooparts()

@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import sys
 
-import src.marketplaces.ecooparts.client as ec
-import src.marketplaces.opisto.client as oc
+import recomotor_conectors.marketplaces.ecooparts.client as ec
+import recomotor_conectors.marketplaces.opisto.client as oc
 import src.marketplaces.ricambipro.client as rp
 import src.crm.vo_client as vc
 from src.flujos.subir_factura import cmd_listar, cmd_subir, cmd_subir_todas
@@ -34,7 +34,7 @@ from src.flujos.marcar_enviado_pro import (
     cmd_procesar_pendientes_pro,
     cmd_ver_pendientes_pro,
 )
-import src.marketplaces.francecasse.client as fcc
+import recomotor_conectors.marketplaces.francecasse.client as fcc
 import src.marketplaces.pro.client as pro
 from src.flujos.reembolsos_ovoko import (
     cmd_procesar_reembolsos_ovoko,

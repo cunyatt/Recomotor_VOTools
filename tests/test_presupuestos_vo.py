@@ -179,7 +179,7 @@ def test_cabeceras_alineadas_a_la_izquierda(qapp):
 
 
 def test_opisto_copia_el_pedido_al_pulsarlo(pantalla_lote, monkeypatch):
-    import src.marketplaces.opisto.client as oc
+    import recomotor_conectors.marketplaces.opisto.client as oc
     from vo_tools.opisto import widget as ow
     from vo_tools.ui import lote as lote_ui
     campos = {f: "" for f in oc.PedidoLigero.__dataclass_fields__}

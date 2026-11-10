@@ -32,7 +32,7 @@ def test_fecha(valor, esperado):
 
 
 def test_fila_opisto_facturas_con_formato(qapp):
-    import src.marketplaces.opisto.client as oc
+    import recomotor_conectors.marketplaces.opisto.client as oc
     from vo_tools.opisto.widget import OpistoFacturasWidget
     campos = {f: "" for f in oc.PedidoLigero.__dataclass_fields__}
     p = oc.PedidoLigero(**{**campos, "id": "32666335", "cliente": "ICD",

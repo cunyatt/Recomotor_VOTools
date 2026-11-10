@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QHBoxLayout
 
-from src.correo import gmail
+from recomotor_conectors.correo import gmail
 from vo_tools import formato
 from vo_tools.cancelaciones import recogidas, service
 from vo_tools.cancelaciones.service import ClasifCancelacion

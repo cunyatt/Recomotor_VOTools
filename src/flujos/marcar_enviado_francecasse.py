@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import httpx
 
 import src.crm.vo_client as vc
-import src.marketplaces.francecasse.client as fc
+import recomotor_conectors.marketplaces.francecasse.client as fc
 from src.flujos.marcar_enviado import _almacen_estado_txt, _audit_log
 
 

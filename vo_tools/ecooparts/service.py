@@ -26,7 +26,7 @@ import httpx
 import src.crm.vo_client as vc
 import src.flujos.marcar_enviado as me
 import src.flujos.subir_factura_ecooparts as sfe
-import src.marketplaces.ecooparts.client as ec
+import recomotor_conectors.marketplaces.ecooparts.client as ec
 from src.flujos.marcar_enviado import _Clasif as ClasifEnvioEc
 from src.flujos.subir_factura_ecooparts import _ClasifFactura as ClasifFacturaEc
 from vo_tools.lote import (

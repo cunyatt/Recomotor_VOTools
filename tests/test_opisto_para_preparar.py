@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-import src.marketplaces.opisto.client as oc
+import recomotor_conectors.marketplaces.opisto.client as oc
 from vo_tools.lote import ESTADO_ERROR, ESTADO_NO_VERIFICADO, ESTADO_OK
 from vo_tools.opisto import service as s
 

@@ -6,11 +6,11 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
-from src.chats import drive as dr
-from src.chats import respondio as cr
-from src.chats.errores import ChatConectorError, SinCredencialesChatError
-from src.chats.modelo import SALIENTE, Conversacion
-from src.correo import gmail
+from recomotor_conectors.chats import drive as dr
+from recomotor_conectors.chats import respondio as cr
+from recomotor_conectors.chats.errores import ChatConectorError, SinCredencialesChatError
+from recomotor_conectors.chats.modelo import SALIENTE, Conversacion
+from recomotor_conectors.correo import gmail
 
 T0 = datetime(2026, 11, 7, 10, 0, tzinfo=timezone.utc)
 URL = "https://drive.usercontent.google.com/download?id={}&export=download"
@@ -23,7 +23,7 @@ class SesionFalsa:
 
 @pytest.fixture(autouse=True)
 def _aislado(monkeypatch, tmp_path):
-    from src.chats import medios, traduccion
+    from recomotor_conectors.chats import medios, traduccion
     for m in (gmail, dr, medios, traduccion):
         monkeypatch.setattr(m, "appdata_dir", lambda: tmp_path)
 
