@@ -28,6 +28,15 @@ def test_ovoko_pedido_y_pieza():
     assert c.remitente == "saas@ovoko.es" and c.fecha.year == 2026
 
 
+def test_ovoko_fr_orden_fue_cancelado():
+    # Formato de ovoko.fr (07/11/2026): sin «#» ni p.category. Antes salía
+    # «No se ha encontrado el número de pedido».
+    c = cx.analizar(cx.OVOKO, _raw("correo_ovoko_fr_cancelado.eml"))
+    assert (c.pedido, c.pieza, c.es_cancelacion) == (
+        "10154639", "Plage arrière couvre-bagages", True)
+    assert c.remitente == "no-reply@ovoko.fr"
+
+
 def test_bparts_cancelacion_pedido_del_asunto_y_destinatarios():
     c = cx.analizar(cx.BPARTS, _raw("correo_bparts_cancelacion.eml"))
     assert c.pedido == "3480216" and c.es_cancelacion
