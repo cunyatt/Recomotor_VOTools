@@ -51,7 +51,8 @@ Desde el 10/11/2026 los conectores (`recomotor_conectors.chats`, los clientes de
 eBay/Ecooparts/Opisto/FranceCasse, `correo.gmail`, `credencials` y `anonimizar`) viven en el
 repo privado `cunyatt/recomotor-conectors`, compartido con la safata de xats. Los cambios se
 hacen allí con una etiqueta `vX.Y.Z` y luego se sube la versión en `requirements.txt`.
-Para desarrollar: `pip install -e ../recomotor-conectors`.
+Para desarrollar: `pip install -e ../recomotor-conectors --config-settings editable_mode=compat`
+(`compat` para que PyInstaller lo vea al compilar).
 
 1. En recomotor-conectors, `recomotor_conectors/chats/<plataforma>.py` con una clase que cumpla
    `ConectorChat` (`recomotor_conectors/chats/modelo.py`): `clave`, `nombre`, `capacidades`, `conversaciones(cli, desde)`,
