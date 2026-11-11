@@ -285,8 +285,11 @@ def crear_venta(sesion: vc.SesionVO, cli: httpx.Client, presupuesto_id: int,
 #               unidades, casco: false, importe_casco, envio_devolucion: false,
 #               importe_envio_devolucion: "0"}]}
 #   -> data {id, total: -28.59, venta_id, tipo_devolucion_id: 2, …}
-# Solo capturado con una venta sin envío ni casco: con envío o casco no se
-# rellena nada (anular_venta lo rechaza).
+# Con envío (captura real 11/11/2026, Ovoko 10202090 / VO-2631781 -> 200, id 9806):
+#   mismo cuerpo con total_envio = total_envio de la venta (84.36) e
+#   importe_envio = envío de la pieza (84.36), cancelar_envio true.
+# Con varias piezas el envío se reparte por su precio_transporte (si no cuadra
+# con el total, a mano). Casco: a mano (no capturado).
 
 TIPO_DEVOLUCION_TOTAL = 2
 
@@ -298,23 +301,39 @@ def _importe(valor: Any) -> float:
         return 0.0
 
 
+def _envios_por_pieza(venta: dict, piezas: list[dict]) -> list[float]:
+    """Envío a devolver de cada pieza; su suma es el total_envio de la venta."""
+    total_envio = _importe(venta.get("total_envio"))
+    if not total_envio:
+        return [0.0] * len(piezas)
+    if len(piezas) == 1:
+        return [total_envio]
+    envios = [_importe(p.get("precio_transporte")) for p in piezas]
+    if abs(round(sum(envios), 2) - total_envio) > 0.01:
+        raise VOPedidoError(f"VO {venta.get('numero')}: no se puede repartir el envío "
+                            f"({total_envio}) entre las piezas; anúlala a mano.")
+    return envios
+
+
 def cuerpo_devolucion_total(venta: dict) -> dict:
-    if _importe(venta.get("total_envio")) or _importe(venta.get("total_casco")):
-        raise VOPedidoError(f"VO {venta.get('numero')}: tiene envío o casco; anúlala a mano.")
+    if _importe(venta.get("total_casco")):
+        raise VOPedidoError(f"VO {venta.get('numero')}: tiene casco; anúlala a mano.")
+    origen = venta.get("piezas") or []
+    if not origen:
+        raise VOPedidoError(f"VO {venta.get('numero')}: la venta no tiene piezas.")
+    if any(_importe(p.get("casco")) for p in origen):
+        raise VOPedidoError(f"VO {venta.get('numero')}: una pieza tiene casco; "
+                            "anúlala a mano.")
     piezas = []
-    for p in venta.get("piezas") or []:
-        if _importe(p.get("casco")):
-            raise VOPedidoError(f"VO {venta.get('numero')}: una pieza tiene casco; "
-                                "anúlala a mano.")
+    for p, envio in zip(origen, _envios_por_pieza(venta, origen)):
         unidades = int((p.get("venta_relationship") or {}).get("unidades") or 1)
         piezas.append({"pieza_id": p["id"], "envio": True, "cancelar_envio": True,
                        "importe": round(_importe(p.get("precio_venta")) * unidades, 2),
-                       "importe_envio": 0, "unidades": unidades, "casco": False,
+                       "importe_envio": envio, "unidades": unidades, "casco": False,
                        "importe_casco": 0, "envio_devolucion": False,
                        "importe_envio_devolucion": "0"})
-    if not piezas:
-        raise VOPedidoError(f"VO {venta.get('numero')}: la venta no tiene piezas.")
-    return {"concepto": "", "total": _importe(venta.get("total")), "total_envio": 0,
+    return {"concepto": "", "total": _importe(venta.get("total")),
+            "total_envio": _importe(venta.get("total_envio")),
             "total_casco": 0, "total_envio_devolucion": 0, "venta_id": venta["id"],
             "tipo_devolucion_id": TIPO_DEVOLUCION_TOTAL, "piezas": piezas}
 

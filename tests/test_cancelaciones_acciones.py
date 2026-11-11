@@ -34,8 +34,47 @@ def test_cuerpo_devolucion_total_como_la_captura():
                     "importe_envio_devolucion": "0"}]}
 
 
-@pytest.mark.parametrize("extra", [{"total_envio": "9.68"}, {"total_casco": "5"}])
-def test_venta_con_envio_o_casco_no_se_anula_sola(extra):
+def test_cuerpo_devolucion_total_con_envio_como_la_captura():
+    """Captura real 11/11/2026: Ovoko 10202090 / VO-2631781."""
+    venta = {"id": 78894, "numero": "VO-2631781", "codigo_pedido": "10202090",
+             "plataforma_id": 13, "total": "1254.00", "total_envio": "84.36",
+             "total_casco": "0.00",
+             "piezas": [{"id": 100608, "precio_venta": 1254, "precio_transporte": 84.36,
+                         "casco": 0, "venta_relationship": {"unidades": 1}}]}
+    assert vp.cuerpo_devolucion_total(venta) == {
+        "concepto": "", "total": 1254, "total_envio": 84.36, "total_casco": 0,
+        "total_envio_devolucion": 0, "venta_id": 78894, "tipo_devolucion_id": 2,
+        "piezas": [{"pieza_id": 100608, "envio": True, "cancelar_envio": True,
+                    "importe": 1254, "importe_envio": 84.36, "unidades": 1,
+                    "casco": False, "importe_casco": 0, "envio_devolucion": False,
+                    "importe_envio_devolucion": "0"}]}
+
+
+def _pieza(pid, precio, transporte):
+    return {"id": pid, "precio_venta": precio, "precio_transporte": transporte, "casco": 0,
+            "venta_relationship": {"unidades": 1}}
+
+
+def test_envio_de_varias_piezas_se_reparte_por_precio_transporte():
+    venta = _venta(total="60", total_envio="15.50",
+                   piezas=[_pieza(1, 40, 10.5), _pieza(2, 20, 5)])
+    cuerpo = vp.cuerpo_devolucion_total(venta)
+    assert cuerpo["total_envio"] == 15.5
+    assert [p["importe_envio"] for p in cuerpo["piezas"]] == [10.5, 5]
+
+
+def test_envio_de_varias_piezas_que_no_cuadra_va_a_mano():
+    venta = _venta(total="60", total_envio="15.50",
+                   piezas=[_pieza(1, 40, 0), _pieza(2, 20, 0)])
+    with pytest.raises(vp.VOPedidoError, match="a mano"):
+        vp.cuerpo_devolucion_total(venta)
+
+
+@pytest.mark.parametrize("extra", [
+    {"total_casco": "5"},
+    {"piezas": [{"id": 1, "precio_venta": 10, "casco": 5,
+                 "venta_relationship": {"unidades": 1}}]}])
+def test_venta_con_casco_no_se_anula_sola(extra):
     with pytest.raises(vp.VOPedidoError, match="a mano"):
         vp.cuerpo_devolucion_total(_venta(**extra))
 
