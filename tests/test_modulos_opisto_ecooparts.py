@@ -37,7 +37,8 @@ def opisto_falso(monkeypatch):
 
     monkeypatch.setattr(oc, "commande_resumen", resumen)
     monkeypatch.setattr(oc, "add_invoice", lambda *a: estado["llamadas"].append("add") or "D1")
-    monkeypatch.setattr(oc, "mutar_commande_para_factura", lambda c, duplicate_invoice_id: c)
+    monkeypatch.setattr(oc, "get_frais_contre_remboursement", lambda s, c: "17")
+    monkeypatch.setattr(oc, "mutar_commande_para_factura", lambda c, duplicate_invoice_id, **kw: c)
     monkeypatch.setattr(oc, "construir_peticion_alter_commande", lambda c: b"<xml/>")
     monkeypatch.setattr(oc, "alter_commande", lambda *a: estado["llamadas"].append("alter"))
     monkeypatch.setattr(oc, "liberar_commande_silencioso",
@@ -78,7 +79,7 @@ def test_subir_factura_pedido_simulacion_no_sube(opisto_falso):
 def test_subir_factura_pedido_no_sube_pdf_si_no_se_puede_tramitar(opisto_falso, monkeypatch):
     """API 3.12 (17/11/2026): sin Casse.FraisContreRemboursement el Commande no se
     puede construir. Antes se subía el PDF y luego fallaba: PDF huérfano en Opisto."""
-    def inseguro(c, duplicate_invoice_id):
+    def inseguro(c, duplicate_invoice_id, **kw):
         raise oc.AlterCommandeInseguroError("No se encontró Casse.FraisContreRemboursement")
 
     monkeypatch.setattr(oc, "mutar_commande_para_factura", inseguro)

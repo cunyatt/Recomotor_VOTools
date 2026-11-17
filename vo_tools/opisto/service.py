@@ -251,7 +251,9 @@ def _procesar_uno_pp(sesion_op: oc.SesionOpisto, cli: httpx.Client, casse_id: in
         notas.append("factura subida" if estado == "ok" else "factura ya estaba")
     try:
         commande = oc.get_commande(sesion_op, cli, order_id, casse_id)
-        mutado = oc.mutar_commande_estado_preparacion(commande, objetivo)
+        mutado = oc.mutar_commande_estado_preparacion(
+            commande, objetivo,
+            frais_contre_remb=oc.get_frais_contre_remboursement(sesion_op, cli))
         oc.alter_commande(sesion_op, cli, mutado)
         final = oc.statut_livraison(oc.get_commande(sesion_op, cli, order_id, casse_id))
     except Exception as e:  # noqa: BLE001 — se informa y se sigue con el siguiente

@@ -130,6 +130,8 @@ def opisto_falso(monkeypatch, pedido):
         return r
 
     monkeypatch.setattr(oc, "get_commande", get_commande)
+    # API 3.12: el valor sale de GetCasseForLoggedUser (sin red en las pruebas).
+    monkeypatch.setattr(oc, "get_frais_contre_remboursement", lambda sesion, cli: "17")
 
     def alter(sesion, cli, mut):
         m["escrituras"].append(("alter", oc.statut_livraison(mut)))
