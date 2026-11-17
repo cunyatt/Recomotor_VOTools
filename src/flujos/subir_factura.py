@@ -156,23 +156,28 @@ def cmd_subir(pedido_str: str, casse_id_arg: str | None, dry_run: bool) -> int:
                     print("Cancelado, no se ha escrito nada.")
                     return 1
 
+            # API 3.12: FraisContreRemb ya no viene en el pedido (ver el conector).
+            frais = oc.get_frais_contre_remboursement(sesion_op, cli)
             if dry_run:
                 print("(--dry-run: no se sube el PDF de verdad, se usa un "
                       "DuplicateInvoiceId de mentira solo para construir el XML)")
                 mutado = oc.mutar_commande_para_factura(
-                    commande, duplicate_invoice_id="0")
+                    commande, duplicate_invoice_id="0", frais_contre_remb=frais)
                 cuerpo = oc.construir_peticion_alter_commande(mutado)
                 print("\n--- XML que se mandaría a AlterCommande (--dry-run, no se envía) ---")
                 print(cuerpo.decode("utf-8"))
                 return 0
 
+            # Validar antes de subir el PDF (ver _subir_factura_pedido).
+            oc.mutar_commande_para_factura(commande, duplicate_invoice_id="0", frais_contre_remb=frais)
             print("Subiendo factura (AddCommandeInvoice)...")
             duplicate_invoice_id = oc.add_invoice(
                 sesion_op, cli, pdf_bytes, nombre_pdf, casse_id, order_id)
             print(f"  DuplicateInvoiceId devuelto: {duplicate_invoice_id}")
 
             mutado = oc.mutar_commande_para_factura(
-                commande, duplicate_invoice_id=duplicate_invoice_id)
+                commande, duplicate_invoice_id=duplicate_invoice_id,
+                frais_contre_remb=frais)
 
             print("Confirmando (AlterCommande)...")
             resultado = oc.alter_commande(sesion_op, cli, mutado)
@@ -220,16 +225,23 @@ def _subir_factura_pedido(sesion_op: oc.SesionOpisto, cli: httpx.Client, casse_i
                 "se reprocesa.")
             return "omitido", f"Ya tiene Statut={resumen['statut']!r}, no se reprocesa."
 
+        # API 3.12: FraisContreRemb ya no viene en el pedido (ver el conector).
+        frais = oc.get_frais_contre_remboursement(sesion_op, cli)
         if dry_run:
             oc.construir_peticion_alter_commande(
-                oc.mutar_commande_para_factura(commande, duplicate_invoice_id="0"))
+                oc.mutar_commande_para_factura(commande, duplicate_invoice_id="0", frais_contre_remb=frais))
             return "simulado", f"{nombre_pdf} encontrada; no se ha subido."
 
+        # Antes de subir el PDF: si el Commande no se puede tramitar (p. ej. la
+        # API 3.12 ya no trae Casse.FraisContreRemboursement, 17/11/2026), falla
+        # aquí y no deja un PDF huérfano en Opisto con el pedido sin tramitar.
+        oc.mutar_commande_para_factura(commande, duplicate_invoice_id="0", frais_contre_remb=frais)
         log("  Subiendo factura (AddCommandeInvoice)...")
         duplicate_invoice_id = oc.add_invoice(
             sesion_op, cli, pdf_bytes, nombre_pdf, casse_id, order_id)
         mutado = oc.mutar_commande_para_factura(
-            commande, duplicate_invoice_id=duplicate_invoice_id)
+            commande, duplicate_invoice_id=duplicate_invoice_id,
+                frais_contre_remb=frais)
 
         log("  Confirmando (AlterCommande)...")
         oc.alter_commande(sesion_op, cli, mutado)

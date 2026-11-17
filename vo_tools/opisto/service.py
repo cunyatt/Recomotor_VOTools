@@ -30,6 +30,7 @@ import src.crm.vo_client as vc
 import src.flujos.marcar_enviado as me
 import src.flujos.subir_factura as sf
 import recomotor_conectors.marketplaces.opisto.client as oc
+import recomotor_conectors.marketplaces.opisto.reembolso as rb
 from src.flujos.marcar_enviado import _ClasifOpisto as ClasifEnvioOpisto
 from vo_tools.lote import (
     ESTADO_ERROR,
@@ -167,6 +168,7 @@ class ClasifParaPreparar:
     modo: str
     venta: str = ""                 # VO-… de la venta del pedido
     factura_pendiente: bool = False  # Statut=Commande: hay que subir la factura
+    reembolso: float | None = None   # lo cobrado, que se devuelve al cancelar
     aviso: str = ""
     error: str = ""
 
@@ -203,13 +205,27 @@ def clasificar_para_preparar(progreso: Progreso = None) -> list[ClasifParaPrepar
             numero = str(venta.get("numero") or "")
             if vc.es_venta_cancelada(venta):
                 pendiente = p.statut == "Commande"
-                resultado.append(ClasifParaPreparar(
-                    p, MODO_CANCELAR_PP, numero, pendiente,
-                    aviso=("Venta cancelada: se sube la factura y se cancela" if pendiente
-                           else "Venta cancelada (factura ya subida)")))
+                importe = _importe_a_reembolsar(sesion_op, cli, casse_id, p.id)
+                aviso = ("Venta cancelada: se sube la factura y se cancela" if pendiente
+                         else "Venta cancelada (factura ya subida)")
+                aviso += (f"; reembolso {importe:.2f} €" if importe is not None
+                          else "; reembolso: importe desconocido (a mano)")
+                resultado.append(ClasifParaPreparar(p, MODO_CANCELAR_PP, numero, pendiente,
+                                                    importe, aviso=aviso))
             else:
                 resultado.append(ClasifParaPreparar(p, MODO_PREPARAR, numero))
     return resultado
+
+
+def _importe_a_reembolsar(sesion_op: oc.SesionOpisto, cli: httpx.Client, casse_id: int,
+                          pedido_id: str) -> float | None:
+    """Solo lectura: lo cobrado al cliente (lo que se le devolverá al cancelar)."""
+    try:
+        return rb.importe_cobrado(oc.get_commande(sesion_op, cli, int(pedido_id), casse_id))
+    except Exception:  # noqa: BLE001 — sin importe se avisa y se hace a mano
+        return None
+    finally:
+        oc.liberar_commande_silencioso(sesion_op, cli, int(pedido_id))
 
 
 def procesar_para_preparar(clasifs: Sequence[ClasifParaPreparar], *, confirmado: bool = False,
@@ -231,9 +247,35 @@ def procesar_para_preparar(clasifs: Sequence[ClasifParaPreparar], *, confirmado:
 
 def _simulacion_pp(c: ClasifParaPreparar) -> str:
     if c.modo == MODO_CANCELAR_PP:
-        return ("Simulación: se subiría la factura y se marcaría CANCELADO." if c.factura_pendiente
-                else "Simulación: se marcaría CANCELADO.")
+        reembolso = (f" y se reembolsarían {c.reembolso:.2f} € al cliente"
+                     if c.reembolso is not None else "")
+        return (f"Simulación: se subiría la factura, se marcaría CANCELADO{reembolso}."
+                if c.factura_pendiente else f"Simulación: se marcaría CANCELADO{reembolso}.")
     return "Simulación: se marcaría PREPARADO y se avisaría al cliente por email."
+
+
+def _reembolsar(sesion_op: oc.SesionOpisto, cli: httpx.Client, casse_id: int,
+                c: ClasifParaPreparar, notas: list[str], progreso: Progreso) -> Resultado:
+    """Pedido ya Cancelado: reembolso total «Pieza faltante» (abono + MangoPay),
+    como Opisto Connect. Nunca se reintenta solo."""
+    order_id = int(c.pedido.id)
+    avisar(progreso, f"Reembolsando el pedido {c.pedido.id}…")
+    try:
+        r = rb.reembolsar_pieza_faltante(
+            sesion_op, cli, order_id, casse_id,
+            log=lambda paso: avisar(progreso, f"{c.pedido.id}: {paso}"))
+    except rb.ReembolsoIncompletoError as e:
+        hecho = ", ".join(e.hecho) or "nada"
+        return Resultado(c.pedido.id, ESTADO_ERROR, "; ".join(notas + [
+            f"Cancelado, pero el reembolso quedó A MEDIAS (hecho: {hecho}). Falló: {e}. "
+            "Termínalo a mano en Opisto Connect; no lo repitas desde VOTools."]))
+    except Exception as e:  # noqa: BLE001 — falló antes de escribir nada del reembolso
+        return Resultado(c.pedido.id, ESTADO_NO_VERIFICADO, "; ".join(notas + [
+            f"Cancelado. Reembolso NO hecho: {e} Hazlo a mano en Opisto Connect."]))
+    finally:
+        oc.liberar_commande_silencioso(sesion_op, cli, order_id)
+    notas.append(f"reembolsados {r['importe']:.2f} € (abono {r['abono']})")
+    return Resultado(c.pedido.id, ESTADO_OK, "Cancelado (" + ", ".join(notas) + ")")
 
 
 def _procesar_uno_pp(sesion_op: oc.SesionOpisto, cli: httpx.Client, casse_id: int,
@@ -251,7 +293,9 @@ def _procesar_uno_pp(sesion_op: oc.SesionOpisto, cli: httpx.Client, casse_id: in
         notas.append("factura subida" if estado == "ok" else "factura ya estaba")
     try:
         commande = oc.get_commande(sesion_op, cli, order_id, casse_id)
-        mutado = oc.mutar_commande_estado_preparacion(commande, objetivo)
+        mutado = oc.mutar_commande_estado_preparacion(
+            commande, objetivo,
+            frais_contre_remb=oc.get_frais_contre_remboursement(sesion_op, cli))
         oc.alter_commande(sesion_op, cli, mutado)
         final = oc.statut_livraison(oc.get_commande(sesion_op, cli, order_id, casse_id))
     except Exception as e:  # noqa: BLE001 — se informa y se sigue con el siguiente
@@ -261,6 +305,8 @@ def _procesar_uno_pp(sesion_op: oc.SesionOpisto, cli: httpx.Client, casse_id: in
     if final != objetivo:
         return Resultado(c.pedido.id, ESTADO_NO_VERIFICADO,
                          f"Opisto devuelve StatutLivraison={final!r}: revisar a mano.")
+    if objetivo == oc.ESTADO_CANCELADO:
+        return _reembolsar(sesion_op, cli, casse_id, c, notas, progreso)
     if objetivo == oc.ESTADO_PREPARADO:
         try:
             oc.enviar_email_preparado(sesion_op, cli, commande, order_id)
