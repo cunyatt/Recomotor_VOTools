@@ -69,7 +69,7 @@ def run(codigo_pedido, plataforma, *, casse_id_arg=None, dry_run=False) -> int:
 ## APIs externes
 
 ### Opisto WCF (facturas)
-- Base: `https://api-360.opisto.com/3.11.2.0/api/Operation/{OperationName}`
+- Base: `https://api-360.opisto.com/3.12.0.0/api/Operation/{OperationName}`
 - Auth: `POST https://api-auth.opisto.com/api/authenticate/login` → `accessToken`
 - Protocol: XML `MainServiceRequest` / `DataContractSerializer` (.NET)
 - Operacions usades: `GetOrderIndicators`, `ResetOrderIndicatorsCache`, `GetCommandesForSpecificSearch`, `GetCommandesById`, `GetCommandesByIdVerrou`, `AddCommandeInvoice`, `AlterCommande`, `SendMailJetEtatColis`
