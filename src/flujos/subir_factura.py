@@ -166,6 +166,8 @@ def cmd_subir(pedido_str: str, casse_id_arg: str | None, dry_run: bool) -> int:
                 print(cuerpo.decode("utf-8"))
                 return 0
 
+            # Validar antes de subir el PDF (ver _subir_factura_pedido).
+            oc.mutar_commande_para_factura(commande, duplicate_invoice_id="0")
             print("Subiendo factura (AddCommandeInvoice)...")
             duplicate_invoice_id = oc.add_invoice(
                 sesion_op, cli, pdf_bytes, nombre_pdf, casse_id, order_id)
@@ -225,6 +227,10 @@ def _subir_factura_pedido(sesion_op: oc.SesionOpisto, cli: httpx.Client, casse_i
                 oc.mutar_commande_para_factura(commande, duplicate_invoice_id="0"))
             return "simulado", f"{nombre_pdf} encontrada; no se ha subido."
 
+        # Antes de subir el PDF: si el Commande no se puede tramitar (p. ej. la
+        # API 3.12 ya no trae Casse.FraisContreRemboursement, 17/11/2026), falla
+        # aquí y no deja un PDF huérfano en Opisto con el pedido sin tramitar.
+        oc.mutar_commande_para_factura(commande, duplicate_invoice_id="0")
         log("  Subiendo factura (AddCommandeInvoice)...")
         duplicate_invoice_id = oc.add_invoice(
             sesion_op, cli, pdf_bytes, nombre_pdf, casse_id, order_id)

@@ -75,6 +75,18 @@ def test_subir_factura_pedido_simulacion_no_sube(opisto_falso):
     assert opisto_falso["llamadas"] == ["liberar"]
 
 
+def test_subir_factura_pedido_no_sube_pdf_si_no_se_puede_tramitar(opisto_falso, monkeypatch):
+    """API 3.12 (17/11/2026): sin Casse.FraisContreRemboursement el Commande no se
+    puede construir. Antes se subía el PDF y luego fallaba: PDF huérfano en Opisto."""
+    def inseguro(c, duplicate_invoice_id):
+        raise oc.AlterCommandeInseguroError("No se encontró Casse.FraisContreRemboursement")
+
+    monkeypatch.setattr(oc, "mutar_commande_para_factura", inseguro)
+    resultado, detalle = _subir()
+    assert resultado == "fallo" and "FraisContreRemboursement" in detalle
+    assert opisto_falso["llamadas"] == ["liberar"]  # ni add_invoice ni AlterCommande
+
+
 def test_subir_factura_pedido_error_libera_igualmente(opisto_falso, monkeypatch):
     def peta(pid):
         raise RuntimeError("VO caído")
