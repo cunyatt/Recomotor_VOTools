@@ -176,12 +176,16 @@ class OpistoPrepararWidget(PantallaLote):
 
     def linea_confirmacion(self, c: ClasifParaPreparar) -> str:
         extra = "  (+ factura)" if c.factura_pendiente else ""
+        if c.modo == service.MODO_CANCELAR_PP:
+            extra += (f"  (+ reembolso {c.reembolso:.2f} €)" if c.reembolso is not None
+                      else "  (reembolso a mano: importe desconocido)")
         return f"{c.pedido.id}  {c.pedido.cliente}  {c.venta}{extra}"
 
     def aviso_confirmacion(self, nombre_lote: str) -> str:
         if nombre_lote == "CANCELADO":
-            return ("Se sube la factura de la venta de VO a los que aún no la tienen y se "
-                    "marcan como Cancelado en Opisto.")
+            return ("Se sube la factura de la venta de VO a los que aún no la tienen, se "
+                    "marcan como Cancelado en Opisto y SE REEMBOLSA AL CLIENTE el total pagado "
+                    "por MangoPay (abono «Pieza faltante»). Es dinero real: revisa los importes.")
         return ("Se marcan como Preparado en Opisto y se avisa al cliente por email "
                 "(«su pedido está preparado»; solo clientes en francés).")
 
