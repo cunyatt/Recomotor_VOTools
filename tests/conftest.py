@@ -54,6 +54,21 @@ def _datos_ia_en_temporal(tmp_path, tmp_path_factory):
     almacen.usar(almacen.Almacen(tmp_path_factory.getbasetemp() / "datos_ia_fin", pc="PRUEBAS"))
 
 
+@pytest.fixture(autouse=True)
+def _credenciales_en_temporal(tmp_path, monkeypatch):
+    """Ninguna prueba lee las credenciales de verdad del PC. Desde
+    recomotor-conectors 0.2 los clientes leen con ``credencials.leer_cred``
+    (variables ``CRED_*`` y luego ``%APPDATA%``): sustituir ``leer_json`` o
+    ``appdata_dir`` en el módulo del cliente ya no basta, y en un PC con los
+    ``cred_*.json`` las pruebas de «sin credenciales» los encontraban."""
+    from recomotor_conectors import credencials
+    # Misma carpeta que ya usan las pruebas al sustituir ``appdata_dir`` del cliente.
+    monkeypatch.setattr(credencials, "appdata_dir", lambda: tmp_path)
+    for clave in list(os.environ):
+        if clave.upper().startswith("CRED_"):
+            monkeypatch.delenv(clave, raising=False)
+
+
 @pytest.fixture
 def datos_ia_activos(monkeypatch):
     """Para las pruebas del propio registro: lo activa (en la carpeta temporal)."""
