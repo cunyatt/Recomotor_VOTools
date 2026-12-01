@@ -3,8 +3,7 @@ plataformas con lo que ya trajo la consulta de fondo.
 
 Confirmación (decisión del usuario, 04/11/2026): un único resumen con todo
 lo que se va a hacer y, aparte, uno a uno los lotes delicados
-(``PantallaLote.lote_delicado``: roturas totales de Ecooparts, «No
-disponible» de Neryus). Después cada pantalla procesa sus lotes en orden,
+(``PantallaLote.lote_delicado``: roturas totales de Ecooparts). Después cada pantalla procesa sus lotes en orden,
 una detrás de otra, y al final sale un resumen por plataforma.
 """
 

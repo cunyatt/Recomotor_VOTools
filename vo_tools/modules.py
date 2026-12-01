@@ -40,8 +40,8 @@ def _crear_inicio() -> QWidget:
 
 
 def _crear_neryus_uwp() -> QWidget:
-    from vo_tools.neryus_uwp.widget import NeryusWidget
-    return NeryusWidget()
+    from vo_tools.neryus_uwp.widget import NeryusUwpWidget
+    return NeryusUwpWidget()
 
 
 def _crear_opisto() -> QWidget:
@@ -106,10 +106,9 @@ MODULOS: tuple[ModuleDef, ...] = (
     ModuleDef("francecasse", "FranceCasse", "Envíos", "Plataformas", "envio",
               "Marketplaces", "Marcar pedidos como enviados con su seguimiento.",
               crear=_crear_francecasse),
-    ModuleDef("neryus_uwp", "Neryus / UWP", "Crear pedidos y envíos", "Plataformas",
+    ModuleDef("neryus_uwp", "Neryus / UWP", "Envíos", "Plataformas",
               "paquete", "Marketplaces",
-              "Crea en VO las ventas de los pedidos nuevos de Neryus y marca como enviados "
-              "los pendientes de PRO.",
+              "Marca como enviados los pedidos pendientes de PRO.",
               crear=_crear_neryus_uwp),
     ModuleDef("ebay", "eBay", "Envíos y seguimiento", "Plataformas", "envio", "Marketplaces",
               "Generar en VO el envío de los pedidos de eBay y subir el seguimiento a eBay.",
