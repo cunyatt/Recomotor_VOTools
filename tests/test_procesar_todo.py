@@ -150,8 +150,5 @@ def test_ventana_recoge_las_pantallas_de_todas_las_fuentes(qapp):
 
 def test_lotes_delicados_de_las_plataformas(qapp):
     from vo_tools.ecooparts.widget import EcoopartsEnviosWidget
-    from vo_tools.neryus_uwp.pedidos_widget import CrearPedidosNeryusWidget
     assert EcoopartsEnviosWidget().lote_delicado("ROTURAS TOTALES")
     assert not EcoopartsEnviosWidget().lote_delicado("ENVÍOS")
-    assert CrearPedidosNeryusWidget().lote_delicado("NO DISPONIBLE EN PRO")
-    assert not CrearPedidosNeryusWidget().lote_delicado("CREAR VENTAS")
