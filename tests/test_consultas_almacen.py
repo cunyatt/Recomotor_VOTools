@@ -52,6 +52,28 @@ def test_error_de_telegram_no_ensena_el_token():
     assert TOKEN not in str(e.value) and "/bot<token>/" in str(e.value)
 
 
+def test_grupo_migrado_a_supergrupo_reenvia_y_guarda_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(tg, "appdata_dir", lambda: tmp_path)
+    (tmp_path / tg.FICHERO).write_text(json.dumps({"bot_token": TOKEN, "chat_id": "-1001"}),
+                                       encoding="utf-8")
+    vistos = []
+
+    def handler(req):
+        chat = json.loads(req.content)["chat_id"]
+        vistos.append(chat)
+        if chat == "-1001":
+            return httpx.Response(400, json={
+                "ok": False, "error_code": 400,
+                "description": "Bad Request: group chat was upgraded to a supergroup chat",
+                "parameters": {"migrate_to_chat_id": -1009998887}})
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 8}})
+
+    with _cliente(handler) as cli:
+        assert tg.enviar_mensaje(cli, TOKEN, "-1001", "hola") == {"message_id": 8}
+    assert vistos == ["-1001", "-1009998887"]
+    assert tg.cargar_credenciales() == (TOKEN, "-1009998887")
+
+
 def test_mensaje_vacio_o_largo_no_se_envia():
     with _cliente(lambda r: pytest.fail("no debía llamar")) as cli:
         with pytest.raises(ValueError):
