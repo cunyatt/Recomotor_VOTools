@@ -15,6 +15,7 @@ dentro de la URL: nunca se pone en un mensaje de error.
 
 from __future__ import annotations
 
+import json
 import re
 
 import httpx
@@ -33,6 +34,15 @@ class TelegramError(RuntimeError):
 
 class SinCredencialesTelegramError(TelegramError):
     pass
+
+
+class GrupoMigradoError(TelegramError):
+    """El grupo pasó a supergrupo: Telegram da el ID nuevo en
+    ``parameters.migrate_to_chat_id`` y el antiguo ya no sirve."""
+
+    def __init__(self, mensaje: str, nuevo_chat_id: str):
+        super().__init__(mensaje)
+        self.nuevo_chat_id = nuevo_chat_id
 
 
 def cargar_credenciales() -> tuple[str, str]:
@@ -62,8 +72,26 @@ def _llamar(cli: httpx.Client, token: str, metodo: str, *, verbo: str = "POST",
         raise TelegramError(f"Telegram: respuesta inesperada (HTTP {r.status_code}).") from None
     if not isinstance(datos, dict) or not datos.get("ok"):
         desc = datos.get("description") if isinstance(datos, dict) else ""
-        raise TelegramError(f"Telegram: {_sin_token(str(desc or r.status_code), token)}")
+        mensaje = f"Telegram: {_sin_token(str(desc or r.status_code), token)}"
+        params = (datos.get("parameters") if isinstance(datos, dict) else None) or {}
+        if params.get("migrate_to_chat_id"):
+            raise GrupoMigradoError(mensaje, str(params["migrate_to_chat_id"]))
+        raise TelegramError(mensaje)
     return datos.get("result")
+
+
+def _guardar_chat_id(viejo: str, nuevo: str) -> None:
+    """Apunta el ID nuevo en las credenciales (solo si aún tienen el viejo).
+    Si no se puede escribir no pasa nada: la próxima vez se vuelve a migrar."""
+    ruta = appdata_dir() / FICHERO
+    try:
+        datos = leer_json(ruta)
+        if str(datos.get("chat_id") or "").strip() != viejo:
+            return
+        datos["chat_id"] = nuevo
+        ruta.write_text(json.dumps(datos, ensure_ascii=False, indent=2), encoding="utf-8")
+    except (OSError, ValueError):
+        pass
 
 
 def enviar_mensaje(cli: httpx.Client, token: str, chat_id: str, texto: str) -> dict:
@@ -72,7 +100,13 @@ def enviar_mensaje(cli: httpx.Client, token: str, chat_id: str, texto: str) -> d
         raise ValueError("El mensaje está vacío.")
     if len(texto) > LIMITE_TEXTO:
         raise ValueError(f"El mensaje pasa de {LIMITE_TEXTO} caracteres.")
-    resultado = _llamar(cli, token, "sendMessage", json={"chat_id": chat_id, "text": texto})
+    try:
+        resultado = _llamar(cli, token, "sendMessage", json={"chat_id": chat_id, "text": texto})
+    except GrupoMigradoError as e:
+        # El grupo se convirtió en supergrupo: se reenvía al ID nuevo y se guarda.
+        resultado = _llamar(cli, token, "sendMessage",
+                            json={"chat_id": e.nuevo_chat_id, "text": texto})
+        _guardar_chat_id(str(chat_id).strip(), e.nuevo_chat_id)
     return resultado if isinstance(resultado, dict) else {}
 
 
