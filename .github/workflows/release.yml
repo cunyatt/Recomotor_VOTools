@@ -116,7 +116,7 @@ jobs:
           & $iscc.FullName VOTools.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup ha fallado." }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: windows
           path: Output/VOTools_Setup.exe
@@ -169,7 +169,7 @@ jobs:
           # ditto conserva los enlaces y la firma del .app (zip a secas los rompe).
           ditto -c -k --sequesterRsrc --keepParent dist/VOTools.app Output/VOTools_macOS.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: macos
           path: Output/VOTools_macOS.zip
@@ -185,7 +185,7 @@ jobs:
         with:
           fetch-depth: 2
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v5
         with:
           path: Output
           merge-multiple: true
