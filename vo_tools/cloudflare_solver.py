@@ -98,6 +98,9 @@ class _Solver:
         profile = self._ensure_profile()
         cookies: dict[str, str] = {}
         solved = False
+        ua = profile.httpUserAgent()
+
+        print(f"[cf_solver] resolent {url} …", file=sys.stderr)
 
         def on_cookie(cookie) -> None:
             nonlocal solved
@@ -129,8 +132,13 @@ class _Solver:
         view.deleteLater()
         page.deleteLater()
 
+        has_cf = "cf_clearance" in cookies
+        print(f"[cf_solver] resultat: {len(cookies)} cookies, "
+              f"cf_clearance={'sí' if has_cf else 'no'}", file=sys.stderr)
+
         if cookies:
-            self._cached = cookies
+            cookies["__cf_ua__"] = ua
+            self._cached = dict(cookies)
             self._cache_time = time.monotonic()
 
         return cookies
@@ -149,8 +157,10 @@ def setup() -> None:
 
 def _solve(url: str) -> dict[str, str]:
     if _instance is None:
+        print("[cf_solver] _instance és None, solver no inicialitzat", file=sys.stderr)
         return {}
     try:
         return _instance.solve(url)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        print(f"[cf_solver] excepció: {exc}", file=sys.stderr)
         return {}
