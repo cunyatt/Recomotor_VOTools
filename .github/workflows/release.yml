@@ -1,10 +1,13 @@
-# Publica una versión de VOTools sin compilar a mano.
+# Publica una versión de VOTools sin compilar a mano, para Windows y macOS.
 #
 # Se lanza al fusionar en main un cambio de vo_tools/__init__.py (__version__)
 # o a mano desde Actions -> "Publicar versión" -> Run workflow. Si esa versión ya
-# está publicada no hace nada. Pasos: pruebas, paquete de credenciales (secreto),
-# .exe con PyInstaller, comprobación de arranque, instalador con Inno Setup y
-# release en cunyatt/VOTools-releases, de donde la app se actualiza sola.
+# está publicada no hace nada. Pasos de cada sistema: pruebas, paquete de
+# credenciales (secreto), app con PyInstaller y comprobación de arranque.
+# Windows: instalador con Inno Setup (VOTools_Setup.exe).
+# macOS:   VOTools.app en un zip (VOTools_macOS.zip), para Mac con Apple Silicon.
+# Al final, una sola release en cunyatt/VOTools-releases con los dos ficheros, de
+# donde cada app se actualiza sola. Si falla solo macOS, se publica igual Windows.
 #
 # Secretos del repo (Settings -> Secrets and variables -> Actions):
 #   CREDENCIALES_BIN_B64  assets/credenciales.bin en base64 (ver EMPAQUETADO_VOTools.md)
@@ -30,7 +33,32 @@ env:
   REPO_RELEASES: cunyatt/VOTools-releases
 
 jobs:
-  publicar:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publicar: ${{ steps.version.outputs.publicar }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Versión a publicar
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
+        run: |
+          v=$(python3 -c "import vo_tools; print(vo_tools.__version__)")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" --repo "$REPO_RELEASES" > /dev/null 2>&1; then
+            echo "La versión $v ya está publicada: no se hace nada."
+            echo "publicar=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Se publicará la versión $v."
+            echo "publicar=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  windows:
+    needs: version
+    if: needs.version.outputs.publicar == 'true'
     runs-on: windows-latest
     timeout-minutes: 40
     defaults:
@@ -44,25 +72,7 @@ jobs:
           python-version: "3.14"
           cache: pip
 
-      - name: Versión a publicar
-        id: version
-        env:
-          GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-        run: |
-          $v = python -c "import vo_tools; print(vo_tools.__version__)"
-          "version=$v" >> $env:GITHUB_OUTPUT
-          gh release view "v$v" --repo $env:REPO_RELEASES *> $null
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host "La versión $v ya está publicada: no se hace nada."
-            "publicar=false" >> $env:GITHUB_OUTPUT
-          } else {
-            Write-Host "Se publicará la versión $v."
-            "publicar=true" >> $env:GITHUB_OUTPUT
-          }
-          exit 0
-
       - name: Acceso al repo privado de los conectores
-        if: steps.version.outputs.publicar == 'true'
         env:
           CONECTORES_TOKEN: ${{ secrets.CONECTORES_TOKEN }}
         run: |
@@ -70,15 +80,12 @@ jobs:
           git config --global "url.https://x-access-token:$($env:CONECTORES_TOKEN)@github.com/cunyatt/recomotor-conectors.insteadOf" "https://github.com/cunyatt/recomotor-conectors"
 
       - name: Dependencias
-        if: steps.version.outputs.publicar == 'true'
         run: python -m pip install -r requirements-dev.txt
 
       - name: Pruebas
-        if: steps.version.outputs.publicar == 'true'
         run: python -m pytest -q
 
       - name: Paquete de credenciales compartidas
-        if: steps.version.outputs.publicar == 'true'
         env:
           CREDENCIALES_BIN_B64: ${{ secrets.CREDENCIALES_BIN_B64 }}
         run: |
@@ -88,18 +95,15 @@ jobs:
           python -c "from vo_tools import credenciales_bundle as cb; f = sorted(cb.leer()['ficheros']); print('Incluye:', ', '.join(f)); assert 'cred_actualizaciones.json' in f, 'Sin cred_actualizaciones.json los companeros no recibiran actualizaciones'"
 
       - name: PyInstaller
-        if: steps.version.outputs.publicar == 'true'
         run: python -m PyInstaller VOTools.spec --noconfirm --clean
 
       - name: Comprobación de arranque del .exe
-        if: steps.version.outputs.publicar == 'true'
         timeout-minutes: 5
         run: |
           $p = Start-Process "dist\VOTools\VOTools.exe" -ArgumentList "--comprobar" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "VOTools.exe --comprobar ha salido con $($p.ExitCode)." }
 
       - name: Inno Setup
-        if: steps.version.outputs.publicar == 'true'
         run: |
           $iscc = Get-ChildItem "C:\Program Files*\Inno Setup *\ISCC.exe" -ErrorAction SilentlyContinue |
                   Sort-Object FullName -Descending | Select-Object -First 1
@@ -112,15 +116,94 @@ jobs:
           & $iscc.FullName VOTools.iss
           if ($LASTEXITCODE -ne 0) { throw "Inno Setup ha fallado." }
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: Output/VOTools_Setup.exe
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    if: needs.version.outputs.publicar == 'true'
+    runs-on: macos-latest   # Apple Silicon (arm64)
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      - name: Acceso al repo privado de los conectores
+        env:
+          CONECTORES_TOKEN: ${{ secrets.CONECTORES_TOKEN }}
+        run: |
+          if [ -z "$CONECTORES_TOKEN" ]; then echo "Falta el secreto CONECTORES_TOKEN."; exit 1; fi
+          git config --global "url.https://x-access-token:${CONECTORES_TOKEN}@github.com/cunyatt/recomotor-conectors.insteadOf" "https://github.com/cunyatt/recomotor-conectors"
+
+      - name: Dependencias
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Pruebas
+        run: python -m pytest -q
+
+      - name: Paquete de credenciales compartidas
+        env:
+          CREDENCIALES_BIN_B64: ${{ secrets.CREDENCIALES_BIN_B64 }}
+        run: |
+          if [ -z "$CREDENCIALES_BIN_B64" ]; then echo "Falta el secreto CREDENCIALES_BIN_B64."; exit 1; fi
+          printf '%s' "$CREDENCIALES_BIN_B64" | base64 --decode > assets/credenciales.bin
+          python -c "from vo_tools import credenciales_bundle as cb; f = sorted(cb.leer()['ficheros']); print('Incluye:', ', '.join(f)); assert 'cred_actualizaciones.json' in f, 'Sin cred_actualizaciones.json los companeros no recibiran actualizaciones'"
+
+      - name: PyInstaller
+        run: python -m PyInstaller VOTools.spec --noconfirm --clean
+
+      - name: Comprobación de arranque de VOTools.app
+        timeout-minutes: 5
+        run: dist/VOTools.app/Contents/MacOS/VOTools --comprobar
+
+      - name: Zip
+        run: |
+          mkdir -p Output
+          # ditto conserva los enlaces y la firma del .app (zip a secas los rompe).
+          ditto -c -k --sequesterRsrc --keepParent dist/VOTools.app Output/VOTools_macOS.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: Output/VOTools_macOS.zip
+          if-no-files-found: error
+
+  publicar:
+    needs: [version, windows, macos]
+    # Windows es obligatorio; macOS va si ha salido bien.
+    if: always() && needs.version.outputs.publicar == 'true' && needs.windows.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: Output
+          merge-multiple: true
+
       - name: Publicar release
-        if: steps.version.outputs.publicar == 'true'
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
+          MACOS: ${{ needs.macos.result }}
         run: |
           # Novedades: el título del PR fusionado (cuerpo del commit de merge).
-          $notas = (git log -1 --format=%b).Trim()
-          if (-not $notas) { $notas = (git log -1 --format=%s).Trim() }
-          gh release create "v$env:VERSION" "Output/VOTools_Setup.exe" `
-            --repo $env:REPO_RELEASES --title "VOTools $env:VERSION" --notes $notas
-          if ($LASTEXITCODE -ne 0) { throw "No se ha podido crear la release." }
+          notas=$(git log -1 --format=%b | sed -e 's/[[:space:]]*$//')
+          if [ -z "$notas" ]; then notas=$(git log -1 --format=%s); fi
+          ficheros=(Output/VOTools_Setup.exe)
+          if [ -f Output/VOTools_macOS.zip ]; then
+            ficheros+=(Output/VOTools_macOS.zip)
+          else
+            echo "::warning::La versión de macOS no se ha compilado ($MACOS): solo se publica Windows."
+          fi
+          gh release create "v$VERSION" "${ficheros[@]}" \
+            --repo "$REPO_RELEASES" --title "VOTools $VERSION" --notes "$notas"

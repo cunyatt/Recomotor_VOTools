@@ -1,6 +1,6 @@
 """Una sola paleta y una hoja de estilos para toda la app, en claro y oscuro.
-Se cambia en caliente con ``aplicar_tema``; por defecto sigue el modo de
-Windows.
+Se cambia en caliente con ``aplicar_tema``; por defecto sigue el modo del
+sistema (Windows o macOS).
 
 Colores sacados del diseño corporativo de Recomotor ("Disseny Motors amb
 colors Recomotor", 03/11/2026): barra lateral verde, botón principal verde,
@@ -9,7 +9,10 @@ diseño solo trae modo claro; el oscuro es una adaptación propia.
 
 La letra es Inter, como en el diseño. Va dentro de la app (``assets/fonts``,
 licencia OFL) porque en los PCs de la oficina no está instalada y sin ella
-Qt cae a Segoe UI, más pequeña y fina.
+Qt cae a Segoe UI, más pequeña y fina (en macOS, a la letra del sistema).
+
+Las medidas se escriben en puntos de Windows (96 ppp). macOS cuenta 72 ppp:
+la misma cifra sale un 25 % más pequeña, así que ``pt`` la escala allí.
 
 Los widgets no escriben colores a mano: usan ``objectName``/propiedades que
 la hoja de estilos ya conoce, o ``color(token)`` para pintar celdas e iconos.
@@ -17,6 +20,7 @@ la hoja de estilos ya conoce, o ``color(token)`` para pintar celdas e iconos.
 
 from __future__ import annotations
 
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -28,9 +32,25 @@ from PySide6.QtWidgets import QApplication
 from vo_tools import APP_NOMBRE
 
 MODOS = ("sistema", "claro", "oscuro")
+TEXTO_SISTEMA = "Como macOS" if sys.platform == "darwin" else "Como Windows"
 
 FUENTE = "Inter"
 TAM_BASE = 10.5  # pt; el diseño usa una letra más grande que la de Windows
+# Qt en macOS usa 72 ppp lógicos y en Windows 96: sin escalar, todo sale pequeño.
+ESCALA_PT = 96 / 72 if sys.platform == "darwin" else 1.0
+# Letras de reserva si falta Inter: Windows y luego macOS.
+_RESERVA = '"Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "Arial"'
+
+
+def pt(puntos: float) -> float:
+    """Puntos de diseño (medidos en Windows) en puntos de Qt de este sistema."""
+    return round(puntos * ESCALA_PT, 2)
+
+
+def _escalar_hoja(hoja: str) -> str:
+    if ESCALA_PT == 1.0:
+        return hoja
+    return re.sub(r"(\d+(?:\.\d+)?)pt\b", lambda m: f"{pt(float(m.group(1)))}pt", hoja)
 
 _CLARO: dict[str, str] = {
     "fondo": "#ffffff",
@@ -175,7 +195,7 @@ QFrame#InfoBar[tono="{t}"] {{ background: {p[t + '_fondo']}; border-left-color: 
 """
         for t in ("ok", "aviso", "error", "info", "neutro"))
     return f"""
-QWidget {{ color: {p['texto']}; font-family: "{FUENTE}", "Segoe UI Variable Text", "Segoe UI"; font-size: {TAM_BASE}pt; }}
+QWidget {{ color: {p['texto']}; font-family: "{FUENTE}", {_RESERVA}; font-size: {TAM_BASE}pt; }}
 QMainWindow, QWidget#Fondo {{ background: {p['fondo']}; }}
 QToolTip {{ background: {p['superficie']}; color: {p['texto']}; border: 1px solid {p['borde']}; padding: 4px; }}
 
@@ -321,7 +341,7 @@ def aplicar_tema(app: QApplication, modo: str = "sistema") -> str:
     app.setStyle("Fusion")
     if cargar_fuentes():
         # Para lo que no pasa por la hoja de estilos (delegados, QPainter).
-        app.setFont(QFont(FUENTE, TAM_BASE))
+        app.setFont(QFont(FUENTE, pt(TAM_BASE)))
     app.setPalette(_qpalette(_activa))
-    app.setStyleSheet(_hoja_estilos(_activa))
+    app.setStyleSheet(_escalar_hoja(_hoja_estilos(_activa)))
     return _modo_efectivo

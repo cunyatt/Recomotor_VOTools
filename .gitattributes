@@ -3,3 +3,7 @@
 *.ps1 text eol=crlf
 *.iss text eol=crlf
 *.ico binary
+*.icns binary
+# Scripts de macOS: con CRLF bash no los ejecuta.
+*.command text eol=lf
+*.sh text eol=lf

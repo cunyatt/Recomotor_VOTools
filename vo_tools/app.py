@@ -1,6 +1,7 @@
 """Punto de arranque: ``python -m vo_tools`` (o VOTools.exe).
 
 1. Ajusta Windows (id de la app para la barra de tareas) y la salida de texto.
+   En macOS no hace falta nada: el .app ya lleva su nombre e icono.
 2. Crea la aplicación Qt con el tema guardado.
 3. Restaura las credenciales compartidas que falten (paquete del instalador).
 4. Si el PC no tiene usuario del CRM, pide el login una sola vez.

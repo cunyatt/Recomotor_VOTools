@@ -2,6 +2,8 @@
 
 Cómo compilar, repartir y actualizar la app de escritorio. Misma receta que
 RecomotorTools: PyInstaller para el `.exe` e Inno Setup para el instalador.
+Para Mac, PyInstaller genera `VOTools.app`, que se reparte en un `.zip`: ver
+[macOS](#macos) al final.
 
 ## Qué hace falta (solo en el PC que compila)
 
@@ -23,9 +25,11 @@ RecomotorTools: PyInstaller para el `.exe` e Inno Setup para el instalador.
 
 Ya no hace falta compilar en el PC. Al fusionar en `main` un PR que suba
 `__version__` (y `AppVersion` del `.iss`), GitHub Actions
-(`.github/workflows/release.yml`) pasa las pruebas, compila el `.exe` y el
-instalador y lo publica como release `vX.Y.Z` en el repo privado
-`cunyatt/VOTools-releases`. También se puede lanzar a mano: **Actions →
+(`.github/workflows/release.yml`) pasa las pruebas en Windows y en macOS, compila
+el instalador de Windows (`VOTools_Setup.exe`) y la app de Mac
+(`VOTools_macOS.zip`) y publica los dos en una release `vX.Y.Z` del repo privado
+`cunyatt/VOTools-releases`. Si solo falla la parte de Mac, la release sale igual
+con el de Windows (y un aviso en Actions). También se puede lanzar a mano: **Actions →
 Publicar versión → Run workflow** (si esa versión ya está publicada, no hace nada).
 
 Cada VOTools instalado mira al arrancar si hay una release más nueva; si la
@@ -99,3 +103,62 @@ el `.exe` lo oculta del menú; en desarrollo (`python -m vo_tools`) se sigue vie
 - App: `python -m vo_tools` (o `Iniciar_App.bat`).
 - Menú de consola de siempre: `Iniciar.bat` (`Instalar.bat` + `set_Credenciales_*.bat`).
 - Icono: `python scripts/generar_icono.py` regenera `assets\votools.ico`.
+
+## macOS
+
+La misma app, empaquetada como `VOTools.app` (Mac con Apple Silicon: M1 o más
+nuevo). Usa las mismas credenciales compartidas (el mismo secreto
+`CREDENCIALES_BIN_B64`) y la misma release que Windows.
+
+### Diferencias con Windows
+
+- Las credenciales y cachés viven en `~/.config/RecomotorAHK/` (en vez de
+  `%APPDATA%\RecomotorAHK\`). El login personal del CRM se pide la primera vez,
+  igual que en Windows.
+- Las medidas de letra se escalan solas (`theme.pt`): macOS cuenta 72 ppp y Windows
+  96, y sin escalar todo salía un 25 % más pequeño.
+- El tema «Como macOS» sigue el modo claro/oscuro del Mac.
+- Actualización: la app baja `VOTools_macOS.zip`, se cierra, un script cambia el
+  `VOTools.app` por el nuevo y lo vuelve a abrir. Si algo falla, se queda el de
+  antes. Solo funciona si `VOTools.app` está en **Aplicaciones** (o
+  `~/Applications`) y el usuario puede escribir allí; si no, la app lo avisa y
+  sigue abierta.
+
+### Instalar en un Mac (cada compañero)
+
+1. Bajar `VOTools_macOS.zip` de la última release de `cunyatt/VOTools-releases`
+   y hacer doble clic: sale `VOTools.app`.
+2. Arrastrar `VOTools.app` a **Aplicaciones**.
+3. La primera vez macOS la bloquea porque no está firmada con un certificado de
+   Apple ("no se puede verificar el desarrollador"). Abrirla una vez, cerrar el
+   aviso y ir a **Ajustes del Sistema → Privacidad y seguridad → Abrir igualmente**.
+   O, en el Terminal:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/VOTools.app
+   ```
+
+   Solo hace falta la primera vez: las actualizaciones automáticas ya no pasan por
+   este aviso.
+
+Para quitar ese aviso del todo haría falta una cuenta de Apple Developer
+(99 $/año), firmar con un certificado *Developer ID* y notarizar la app en
+GitHub Actions.
+
+### Compilar a mano en un Mac
+
+1. Instalar Python 3.12 o más nuevo de [python.org](https://www.python.org/downloads/macos/)
+   y tener acceso a `cunyatt/recomotor-conectors` (igual que en Windows).
+2. Guardar las credenciales compartidas en `~/.config/RecomotorAHK/` (por ejemplo,
+   copiando los `cred_*.json` de un PC con Windows).
+3. Doble clic en `COMPILAR_APP_macOS.command`: crea `.venv`, pasa las pruebas,
+   cifra las credenciales, genera `dist/VOTools.app`, comprueba que arranca
+   (`--comprobar`) y deja `Output/VOTools_macOS.zip`.
+
+### Desarrollo en un Mac
+
+- `Instalar_macOS.command`: crea `.venv` con las dependencias (equivale a `Instalar.bat`).
+- `Iniciar_App.command`: abre la app desde el código (equivale a `Iniciar_App.bat`).
+- Icono: `python scripts/generar_icono.py` regenera también `assets/votools.icns`.
+- Los `set_Credenciales_*.bat` y el menú de consola son solo de Windows; en el Mac
+  las contraseñas se ponen desde la app (avatar → **Contraseñas…**).

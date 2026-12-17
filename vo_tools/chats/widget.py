@@ -219,7 +219,7 @@ class _DelegadoConversacion(QStyledItemDelegate):
         fuerte.setWeight(QFont.Weight.DemiBold)
         fm = QFontMetrics(fuerte)
         suave = QFont(option.font)
-        suave.setPointSizeF(max(8.0, option.font.pointSizeF() - 1))
+        suave.setPointSizeF(max(theme.pt(8), option.font.pointSizeF() - 1))
         fms = QFontMetrics(suave)
         arriba = QRect(r.left(), r.top(), r.width(), fm.height())
         if dato(_COL_ESTADO) == "Pendiente":

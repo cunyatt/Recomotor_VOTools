@@ -205,6 +205,18 @@ def test_receta_apunta_a_ficheros_que_existen():
     spec = (RAIZ / "VOTools.spec").read_text(encoding="utf-8")
     assert "lanzar_votools.py" in spec and (RAIZ / "lanzar_votools.py").is_file()
     assert (RAIZ / "assets" / "votools.ico").is_file()
+    assert (RAIZ / "assets" / "votools.icns").is_file()   # icono del .app de macOS
+    assert "BUNDLE(" in spec and "VOTools.app" in spec
+
+
+def test_scripts_de_macos_son_ejecutables_y_con_lf():
+    import subprocess
+    for nombre in ("Instalar_macOS.command", "Iniciar_App.command", "COMPILAR_APP_macOS.command"):
+        ruta = RAIZ / nombre
+        assert ruta.read_bytes().startswith(b"#!/bin/bash\n") and b"\r\n" not in ruta.read_bytes()
+        modo = subprocess.run(["git", "ls-files", "-s", nombre], cwd=RAIZ, capture_output=True,
+                              text=True).stdout.split(" ")[0]
+        assert modo in ("", "100755"), f"{nombre} sin permiso de ejecución en git"
     assert "dist\\VOTools\\*" in (RAIZ / "VOTools.iss").read_text(encoding="utf-8")
 
 

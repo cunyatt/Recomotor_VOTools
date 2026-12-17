@@ -151,3 +151,16 @@ def test_tabla_pinta_estado_con_punto_y_valor_limpio(qapp):
     t.set_filas([["1042", "En curso"]], ["ok"])
     assert t.item(0, 1).text() == "●  En curso"
     assert t.valor(0, 1) == "En curso"
+
+
+def test_medidas_de_letra_escaladas_en_macos(monkeypatch):
+    """macOS cuenta 72 ppp y Windows 96: sin escalar, en el Mac todo salía pequeño."""
+    from vo_tools.ui import theme
+
+    monkeypatch.setattr(theme, "ESCALA_PT", 96 / 72)
+    assert theme.pt(9) == 12
+    hoja = theme._escalar_hoja("QLabel { font-size: 10.5pt; padding: 4px; } a { font-size: 12pt; }")
+    assert hoja == "QLabel { font-size: 14.0pt; padding: 4px; } a { font-size: 16.0pt; }"
+    monkeypatch.setattr(theme, "ESCALA_PT", 1.0)
+    assert theme.pt(10.5) == 10.5
+    assert theme._escalar_hoja("x { font-size: 9.5pt; }") == "x { font-size: 9.5pt; }"
