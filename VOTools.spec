@@ -1,7 +1,10 @@
 # -*- mode: python ; coding: utf-8 -*-
-# Receta de PyInstaller para dist\VOTools\VOTools.exe (carpeta, sin consola).
-# Se lanza desde COMPILAR_APP.bat; ver EMPAQUETADO_VOTools.md.
+# Receta de PyInstaller (carpeta, sin consola):
+# - Windows: dist\VOTools\VOTools.exe (COMPILAR_APP.bat).
+# - macOS: dist/VOTools.app (COMPILAR_APP_macOS.command).
+# Ver EMPAQUETADO_VOTools.md.
 import os
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
@@ -9,7 +12,10 @@ from PyInstaller.utils.hooks import collect_all, collect_submodules
 raiz = Path(SPECPATH)
 # VOTOOLS_CONSOLA=1 compila con ventana de consola para ver errores al diagnosticar.
 consola = os.environ.get("VOTOOLS_CONSOLA") == "1"
+es_mac = sys.platform == "darwin"
 icono = raiz / "assets" / "votools.ico"
+# macOS quiere .icns para el .app (el .ico sigue yendo dentro para la ventana).
+icono_ejecutable = raiz / "assets" / ("votools.icns" if es_mac else "votools.ico")
 paquete = raiz / "assets" / "credenciales.bin"
 
 datas = [(str(icono), "assets")]
@@ -76,7 +82,32 @@ exe = EXE(
     exclude_binaries=True,
     name="VOTools",
     console=consola,
-    icon=str(icono),
+    icon=str(icono_ejecutable),
     upx=False,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name="VOTools", upx=False)
+
+if es_mac:
+    sys.path.insert(0, str(raiz))
+    from vo_tools import __version__
+
+    app = BUNDLE(
+        coll,
+        name="VOTools.app",
+        icon=str(icono_ejecutable),
+        bundle_identifier="com.recomotor.votools",
+        version=__version__,
+        info_plist={
+            "CFBundleName": "VOTools",
+            "CFBundleDisplayName": "VOTools",
+            "CFBundleShortVersionString": __version__,
+            "CFBundleVersion": __version__,
+            "LSMinimumSystemVersion": "12.0",
+            "NSHighResolutionCapable": True,
+            # Sigue el modo claro/oscuro del sistema (el tema "Como macOS").
+            "NSRequiresAquaSystemAppearance": False,
+            # WhatsApp Web (Qt WebEngine) puede pedir micro/cámara para notas de voz.
+            "NSMicrophoneUsageDescription": "WhatsApp Web puede usar el micrófono para notas de voz.",
+            "NSCameraUsageDescription": "WhatsApp Web puede usar la cámara.",
+        },
+    )

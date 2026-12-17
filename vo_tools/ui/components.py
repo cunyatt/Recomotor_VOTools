@@ -316,7 +316,8 @@ class Logo(QWidget):
         p.setPen(QPen(color, 2.4))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRoundedRect(QRectF(1.5, 1.5, self.width() - 3, self.height() - 3), 9, 9)
-        fuente = QFont("Segoe UI")
+        fuente = QFont()
+        fuente.setFamilies(["Segoe UI", "Helvetica Neue", "Arial"])  # Windows / macOS
         fuente.setPixelSize(int(self.height() * 0.55))
         fuente.setWeight(QFont.Weight.Black)
         fuente.setItalic(True)

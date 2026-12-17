@@ -73,7 +73,7 @@ class _DelegadoMenu(QStyledItemDelegate):
         texto, tono = contador
         fondo, color = _COLORES_CONTADOR[tono]
         fuente = option.font
-        fuente.setPointSizeF(8)
+        fuente.setPointSizeF(theme.pt(8))
         fuente.setBold(True)
         metricas = QFontMetrics(fuente)
         alto = metricas.height() + 2
@@ -180,7 +180,7 @@ class MainWindow(QMainWindow):
                 cab_sec.setFlags(Qt.ItemFlag.NoItemFlags)
                 cab_sec.setData(_ROL_TEXTO, m.section.upper())
                 fuente = cab_sec.font()
-                fuente.setPointSizeF(8)
+                fuente.setPointSizeF(theme.pt(8))
                 fuente.setBold(True)
                 cab_sec.setFont(fuente)
                 self.menu.addItem(cab_sec)
@@ -213,7 +213,7 @@ class MainWindow(QMainWindow):
         grupo.setExclusive(True)
         actual = theme.cargar_preferencia()
         self.acciones_tema: dict[str, QAction] = {}
-        for modo, texto in zip(theme.MODOS, ("Como Windows", "Claro", "Oscuro")):
+        for modo, texto in zip(theme.MODOS, (theme.TEXTO_SISTEMA, "Claro", "Oscuro")):
             accion = menu.addAction(texto)
             accion.setCheckable(True)
             accion.setChecked(modo == actual)
@@ -304,7 +304,11 @@ class MainWindow(QMainWindow):
 
         def ok(ruta) -> None:
             espera.close()
-            actualizador.lanzar_instalador(ruta)
+            try:
+                actualizador.lanzar_instalador(ruta)
+            except actualizador.ActualizacionImposible as e:
+                avisar(self, "Actualizaciones", str(e), "aviso")
+                return
             QApplication.instance().quit()
 
         def error(e: BaseException) -> None:

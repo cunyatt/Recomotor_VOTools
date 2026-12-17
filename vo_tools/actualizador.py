@@ -13,12 +13,22 @@ La app lo consulta al arrancar con un token de SOLO LECTURA de ese repo:
 Flujo: ``buscar`` → si hay versión más nueva, la pantalla pregunta →
 ``descargar`` → ``lanzar_instalador`` (modo silencioso; al acabar vuelve a
 abrir la app) y la app se cierra.
+
+Cada release lleva un fichero por sistema y cada app busca el suyo:
+
+- Windows: ``VOTools_Setup.exe`` (Inno Setup, se instala en silencio).
+- macOS: ``VOTools_macOS.zip`` con ``VOTools.app``. Un script aparte espera a
+  que la app se cierre, cambia el ``.app`` por el nuevo y lo vuelve a abrir. Si
+  algo falla deja el ``.app`` de antes y lo reabre.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +42,10 @@ from vo_tools import __version__
 REPO = "cunyatt/VOTools-releases"
 API = "https://api.github.com"
 FICHERO_TOKEN = "cred_actualizaciones.json"
-NOMBRE_INSTALADOR = "VOTools_Setup.exe"
+ES_MACOS = sys.platform == "darwin"
+NOMBRE_INSTALADOR_WINDOWS = "VOTools_Setup.exe"
+NOMBRE_INSTALADOR_MACOS = "VOTools_macOS.zip"
+NOMBRE_INSTALADOR = NOMBRE_INSTALADOR_MACOS if ES_MACOS else NOMBRE_INSTALADOR_WINDOWS
 # /SILENT enseña solo la barra de progreso; el .iss reabre la app al acabar.
 ARGUMENTOS_INSTALADOR = ("/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS")
 
@@ -102,7 +115,8 @@ def descargar(nueva: NuevaVersion, destino: Path | None = None, *, token: str | 
     token = leer_token() if token is None else token
     destino = destino or Path(tempfile.gettempdir()) / "VOTools"
     destino.mkdir(parents=True, exist_ok=True)
-    ruta = destino / f"VOTools_Setup_{nueva.version}.exe"
+    extension = Path(NOMBRE_INSTALADOR).suffix
+    ruta = destino / f"{Path(NOMBRE_INSTALADOR).stem}_{nueva.version}{extension}"
     parcial = ruta.with_suffix(".part")
     propio = cli is None
     cli = cli or httpx.Client(timeout=60)
@@ -129,5 +143,73 @@ def descargar(nueva: NuevaVersion, destino: Path | None = None, *, token: str | 
 
 
 def lanzar_instalador(ruta: Path) -> None:
-    """Arranca el instalador por su cuenta; la app tiene que cerrarse después."""
+    """Arranca el instalador por su cuenta; la app tiene que cerrarse después.
+    Si no se puede (p.ej. macOS con la app fuera de Aplicaciones), lanza
+    ``ActualizacionImposible`` antes de tocar nada y la app sigue abierta."""
+    if ES_MACOS:
+        _lanzar_actualizacion_macos(ruta)
+        return
     subprocess.Popen([str(ruta), *ARGUMENTOS_INSTALADOR], close_fds=True)  # noqa: S603
+
+
+# --- macOS ----------------------------------------------------------------------
+
+class ActualizacionImposible(RuntimeError):
+    """La versión nueva está bajada pero no se puede instalar sola."""
+
+
+def ruta_app_macos(ejecutable: str | None = None) -> Path:
+    """El ``VOTools.app`` en marcha (…/VOTools.app/Contents/MacOS/VOTools)."""
+    exe = Path(ejecutable or sys.executable).resolve()
+    app = exe.parents[2] if len(exe.parents) > 2 else exe
+    if app.suffix != ".app":
+        raise ActualizacionImposible("VOTools no se está ejecutando desde VOTools.app.")
+    if "AppTranslocation" in app.parts:
+        # macOS abre las apps recién bajadas desde una copia de solo lectura.
+        raise ActualizacionImposible(
+            "Arrastra VOTools a la carpeta Aplicaciones, ábrelo desde allí y vuelve a "
+            "buscar actualizaciones.")
+    if not os.access(app.parent, os.W_OK):
+        raise ActualizacionImposible(
+            f"No hay permiso para cambiar VOTools en «{app.parent}». Pide a alguien con "
+            "cuenta de administrador que la actualice, o arrastra VOTools a tu carpeta "
+            "Aplicaciones personal (~/Applications).")
+    return app
+
+
+def script_actualizacion_macos(zip_nuevo: Path, app: Path, pid: int) -> str:
+    """Shell que espera al cierre de la app, cambia el .app y lo reabre."""
+    q = shlex.quote
+    temporal = app.parent / f".{app.stem}_actualizacion"
+    viejo = app.parent / f".{app.stem}_anterior.app"
+    return f"""#!/bin/bash
+APP={q(str(app))}
+ZIP={q(str(zip_nuevo))}
+TMP={q(str(temporal))}
+VIEJO={q(str(viejo))}
+while kill -0 {pid} 2>/dev/null; do sleep 0.5; done
+rm -rf "$TMP" "$VIEJO"
+if ditto -x -k "$ZIP" "$TMP" && [ -d "$TMP/{app.name}" ]; then
+    xattr -dr com.apple.quarantine "$TMP/{app.name}" 2>/dev/null
+    if mv "$APP" "$VIEJO"; then
+        if mv "$TMP/{app.name}" "$APP"; then
+            rm -rf "$VIEJO"
+        else
+            mv "$VIEJO" "$APP"
+        fi
+    fi
+fi
+rm -rf "$TMP" "$ZIP"
+open "$APP"
+"""
+
+
+def _lanzar_actualizacion_macos(zip_nuevo: Path) -> None:
+    app = ruta_app_macos()
+    script = zip_nuevo.with_suffix(".sh")
+    script.write_text(script_actualizacion_macos(zip_nuevo, app, os.getpid()), encoding="utf-8")
+    script.chmod(0o755)
+    # Sesión propia: sigue vivo cuando la app se cierre.
+    subprocess.Popen(["/bin/bash", str(script)], close_fds=True, start_new_session=True,  # noqa: S603
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL)
