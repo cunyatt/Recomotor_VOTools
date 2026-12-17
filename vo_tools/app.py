@@ -99,6 +99,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if not comprobar:
         _restaurar_credenciales()
+        from vo_tools.cloudflare_solver import setup as _setup_cf
+        _setup_cf()
         from vo_tools.login_crm import DialogoLogin, necesita_login
         if necesita_login() and DialogoLogin().exec() != DialogoLogin.DialogCode.Accepted:
             return 0
