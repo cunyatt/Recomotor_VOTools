@@ -9,4 +9,4 @@ anthropic>=2.6,<3
 # Connectors de xat i de sessió (repo privat, compartit amb la safata de xats).
 # Els canvis es fan allà amb una etiqueta vX.Y.Z i aquí es puja la versió.
 # Per desenvolupar: pip install -e ../recomotor-conectors --config-settings editable_mode=compat
-recomotor-conectors @ git+https://github.com/cunyatt/recomotor-conectors.git@v0.2.9
+recomotor-conectors @ git+https://github.com/cunyatt/recomotor-conectors.git@v0.2.10
