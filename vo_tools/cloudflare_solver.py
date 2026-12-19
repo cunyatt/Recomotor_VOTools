@@ -256,6 +256,7 @@ class _Solver:
 
         profile = self._ensure_profile()
         solved = False
+        load_count = [0]
 
         print(f"[cf_solver] pàgina persistent per {base_url} …",
               file=sys.stderr)
@@ -268,11 +269,17 @@ class _Solver:
             if name == "cf_clearance":
                 solved = True
 
+        def on_load(ok):
+            load_count[0] += 1
+            print(f"[cf_solver] loadFinished #{load_count[0]} ok={ok}",
+                  file=sys.stderr)
+
         self._on_cookie = on_cookie
         store = profile.cookieStore()
         store.cookieAdded.connect(on_cookie)
 
         page = QWebEnginePage(profile)
+        page.loadFinished.connect(on_load)
         view = QWebEngineView()
         view.setPage(page)
         view.resize(640, 480)
@@ -281,14 +288,39 @@ class _Solver:
         page.load(QUrl(base_url))
 
         loop = QEventLoop()
-        deadline = time.monotonic() + _CF_TIMEOUT_S
+        start = time.monotonic()
+        deadline = start + _CF_TIMEOUT_S
+
         while time.monotonic() < deadline and not solved:
             QTimer.singleShot(_POLL_MS, loop.quit)
             loop.exec()
+            if load_count[0] > 0 and not solved and \
+               (time.monotonic() - start) > 5:
+                print("[cf_solver] pàgina carregada sense CF challenge",
+                      file=sys.stderr)
+                break
 
+        if solved:
+            loads_before = load_count[0]
+            post_deadline = time.monotonic() + 15
+            while time.monotonic() < post_deadline:
+                if load_count[0] > loads_before:
+                    break
+                QTimer.singleShot(_POLL_MS, loop.quit)
+                loop.exec()
+            if load_count[0] > loads_before:
+                print("[cf_solver] pàgina post-CF carregada", file=sys.stderr)
+            else:
+                print("[cf_solver] AVÍS: post-CF loadFinished no rebut",
+                      file=sys.stderr)
+
+        page.loadFinished.disconnect(on_load)
+
+        page_url = page.url().toString()
         has_cf = "cf_clearance" in self._page_cookies
         print(f"[cf_solver] persistent: {len(self._page_cookies)} cookies, "
-              f"cf_clearance={'sí' if has_cf else 'no'}", file=sys.stderr)
+              f"cf_clearance={'sí' if has_cf else 'no'}, "
+              f"url={page_url}", file=sys.stderr)
 
         self._page = page
         self._view = view
@@ -374,7 +406,7 @@ class _Solver:
             from PySide6.QtCore import QMetaObject, Qt
             QMetaObject.invokeMethod(
                 app, _run, Qt.ConnectionType.QueuedConnection)
-            event.wait(timeout=timeout + 15)
+            event.wait(timeout=_CF_TIMEOUT_S + timeout + 30)
             return result[0]
 
     def _do_request(self, method: str, url: str, *, data=None,
@@ -387,6 +419,12 @@ class _Solver:
             self._base_url = f"{p.scheme}://{p.netloc}"
 
         self._ensure_page(self._base_url)
+
+        if self._page is not None:
+            actual = self._page.url().toString()
+            ap = urlparse(actual)
+            if ap.netloc:
+                self._base_url = f"{ap.scheme}://{ap.netloc}"
 
         if cookies:
             self._inject_cookies(cookies)
@@ -461,7 +499,9 @@ class _Solver:
             "})();"
         )
 
-        print(f"[cf_solver] XHR {method} {rel_url[:80]} …", file=sys.stderr)
+        page_url = page.url().toString()
+        print(f"[cf_solver] XHR {method} {rel_url[:80]} "
+              f"(page={page_url[:60]})", file=sys.stderr)
         page.runJavaScript(js)
 
         deadline = time.monotonic() + timeout + 2
