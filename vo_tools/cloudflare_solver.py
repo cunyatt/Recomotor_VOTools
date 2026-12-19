@@ -425,6 +425,11 @@ class _Solver:
             ap = urlparse(actual)
             if ap.netloc:
                 self._base_url = f"{ap.scheme}://{ap.netloc}"
+            elif actual in ("about:blank", ""):
+                print("[cf_solver] pàgina a about:blank, recreant…",
+                      file=sys.stderr)
+                self._page_ready = False
+                self._ensure_page(self._base_url)
 
         if cookies:
             self._inject_cookies(cookies)
@@ -452,55 +457,72 @@ class _Solver:
         rel_url = self._make_relative(url)
         timeout_ms = int(timeout * 1000)
 
-        skip_ct = files is not None
-        h_parts: list[str] = []
+        _FORBIDDEN = frozenset((
+            "cookie", "host", "connection", "content-length",
+            "origin", "referer", "user-agent", "accept-encoding",
+        ))
+        h_obj: dict[str, str] = {}
         for hn, hv in (headers or {}).items():
             hl = hn.lower()
-            if hl in ("cookie", "host", "connection", "content-length"):
+            if hl in _FORBIDDEN:
                 continue
-            if skip_ct and hl == "content-type":
+            if files is not None and hl == "content-type":
                 continue
-            h_parts.append(
-                f"x.setRequestHeader({json.dumps(hn)},{json.dumps(hv)});")
-        h_js = "".join(h_parts)
+            h_obj[hn] = hv
 
         if files:
-            send_js = self._build_formdata_js(data, files)
+            body_js = self._build_formdata_js(data, files)
+            fetch_body = "fd"
         elif data is not None:
             if isinstance(data, dict):
                 from urllib.parse import urlencode
                 encoded = urlencode(data)
             else:
                 encoded = str(data)
-            send_js = f"x.send({json.dumps(encoded)});"
+            body_js = ""
+            fetch_body = json.dumps(encoded)
         else:
-            send_js = "x.send(null);"
+            body_js = ""
+            fetch_body = "null"
 
-        js = (
-            "(function(){"
-            "window.__xr={d:0,s:0,b:''};"
-            "var x=new XMLHttpRequest();"
-            "x.responseType='arraybuffer';"
-            f"x.open({json.dumps(method)},{json.dumps(rel_url)},true);"
-            f"{h_js}"
-            f"x.timeout={timeout_ms};"
-            "x.onload=function(){"
-            "window.__xr.s=x.status;try{"
-            "var a=new Uint8Array(x.response||new ArrayBuffer(0));"
+        b64_encode_js = (
+            "var a=new Uint8Array(buf);"
             "var p=[];for(var i=0;i<a.length;i+=32768)"
             "p.push(String.fromCharCode.apply(null,"
             "a.subarray(i,Math.min(i+32768,a.length))));"
             "window.__xr.b=btoa(p.join(''));"
-            "}catch(e){}"
-            "window.__xr.d=1;};"
-            "x.onerror=function(){window.__xr.s=-1;window.__xr.d=1;};"
-            "x.ontimeout=function(){window.__xr.s=-2;window.__xr.d=1;};"
-            f"{send_js}"
+        )
+
+        js = (
+            "(function(){"
+            "window.__xr={d:0,s:0,b:'',e:''};"
+            f"{body_js}"
+            f"var ctrl=new AbortController();"
+            f"var tid=setTimeout(function(){{ctrl.abort();}},{timeout_ms});"
+            f"fetch({json.dumps(rel_url)},{{"
+            f"method:{json.dumps(method)},"
+            f"headers:{json.dumps(h_obj)},"
+            f"body:{fetch_body},"
+            "credentials:'same-origin',"
+            "signal:ctrl.signal"
+            "}).then(function(r){"
+            "window.__xr.s=r.status;"
+            "return r.arrayBuffer();"
+            "}).then(function(buf){"
+            f"{b64_encode_js}"
+            "clearTimeout(tid);"
+            "window.__xr.d=1;"
+            "}).catch(function(e){"
+            "clearTimeout(tid);"
+            "window.__xr.s=-1;"
+            "window.__xr.e=String(e);"
+            "window.__xr.d=1;"
+            "});"
             "})();"
         )
 
         page_url = page.url().toString()
-        print(f"[cf_solver] XHR {method} {rel_url[:80]} "
+        print(f"[cf_solver] fetch {method} {rel_url[:80]} "
               f"(page={page_url[:60]})", file=sys.stderr)
         page.runJavaScript(js)
 
@@ -527,6 +549,9 @@ class _Solver:
 
             status = int(r.get("s", 0))
             b64_data = str(r.get("b", ""))
+            err = str(r.get("e", ""))
+            if err:
+                print(f"[cf_solver] fetch error: {err}", file=sys.stderr)
             break
 
         try:
@@ -534,7 +559,7 @@ class _Solver:
         except Exception:  # noqa: BLE001
             content = b""
 
-        print(f"[cf_solver] XHR {method} → {status}, "
+        print(f"[cf_solver] fetch {method} → {status}, "
               f"{len(content)} bytes", file=sys.stderr)
 
         return {"status": status, "content": content}
@@ -557,7 +582,6 @@ class _Solver:
             for name, value in data.items():
                 lines.append(
                     f"fd.append({json.dumps(name)},{json.dumps(str(value))});")
-        lines.append("x.send(fd);")
         return "".join(lines)
 
 
