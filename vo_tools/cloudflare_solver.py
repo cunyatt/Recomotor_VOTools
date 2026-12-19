@@ -44,6 +44,13 @@ class _Solver:
         self._cache_time = 0.0
         self._serial = threading.Lock()
         self._profile = None
+        # Persistent page state (per fer XHR amb el TLS fingerprint correcte)
+        self._page = None
+        self._view = None
+        self._page_cookies: dict[str, str] = {}
+        self._page_ready = False
+        self._on_cookie = None
+        self._base_url: str | None = None
 
     def _ensure_profile(self):
         if self._profile is not None:
@@ -234,16 +241,306 @@ class _Solver:
 
         return result
 
+    # --- Persistent page + XHR proxy ------------------------------------------
+
+    def _ensure_page(self, base_url: str) -> None:
+        """Persistent page amb CF resolt. Reutilitza si ja existeix."""
+        if self._page is not None and self._page_ready:
+            return
+
+        self._destroy_page()
+
+        from PySide6.QtCore import QEventLoop, QTimer, QUrl
+        from PySide6.QtWebEngineCore import QWebEnginePage
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+
+        profile = self._ensure_profile()
+        solved = False
+
+        print(f"[cf_solver] pàgina persistent per {base_url} …",
+              file=sys.stderr)
+
+        def on_cookie(cookie):
+            nonlocal solved
+            name = bytes(cookie.name()).decode("utf-8", errors="replace")
+            value = bytes(cookie.value()).decode("utf-8", errors="replace")
+            self._page_cookies[name] = value
+            if name == "cf_clearance":
+                solved = True
+
+        self._on_cookie = on_cookie
+        store = profile.cookieStore()
+        store.cookieAdded.connect(on_cookie)
+
+        page = QWebEnginePage(profile)
+        view = QWebEngineView()
+        view.setPage(page)
+        view.resize(640, 480)
+        view.move(-10000, -10000)
+        view.show()
+        page.load(QUrl(base_url))
+
+        loop = QEventLoop()
+        deadline = time.monotonic() + _CF_TIMEOUT_S
+        while time.monotonic() < deadline and not solved:
+            QTimer.singleShot(_POLL_MS, loop.quit)
+            loop.exec()
+
+        has_cf = "cf_clearance" in self._page_cookies
+        print(f"[cf_solver] persistent: {len(self._page_cookies)} cookies, "
+              f"cf_clearance={'sí' if has_cf else 'no'}", file=sys.stderr)
+
+        self._page = page
+        self._view = view
+        self._page_ready = True
+
+    def _destroy_page(self) -> None:
+        if self._on_cookie is not None:
+            try:
+                store = self._ensure_profile().cookieStore()
+                store.cookieAdded.disconnect(self._on_cookie)
+            except Exception:  # noqa: BLE001
+                pass
+            self._on_cookie = None
+        if self._page is not None:
+            from PySide6.QtCore import QUrl
+            self._page.setUrl(QUrl("about:blank"))
+            self._view.close()
+            self._view.deleteLater()
+            self._page.deleteLater()
+            self._page = None
+            self._view = None
+        self._page_ready = False
+        self._page_cookies = {}
+
+    def _inject_cookies(self, cookies: dict) -> None:
+        """Inject cookies into the browser's cookie store."""
+        if not cookies or self._page is None:
+            return
+        from PySide6.QtCore import QUrl
+        from PySide6.QtNetwork import QNetworkCookie
+
+        store = self._ensure_profile().cookieStore()
+        origin = self._page.url()
+        for name, value in cookies.items():
+            if name.startswith("__") or not name:
+                continue
+            c = QNetworkCookie(name.encode("utf-8"), value.encode("utf-8"))
+            c.setPath("/")
+            store.setCookie(c, origin)
+
+    def _make_relative(self, url: str) -> str:
+        """Absolute URL → relative for same-origin XHR."""
+        if not url.startswith("http"):
+            return url
+        from urllib.parse import urlparse
+        pr = urlparse(url)
+        if self._page:
+            pp = urlparse(self._page.url().toString())
+            def _strip(h):
+                return h[4:] if h.startswith("www.") else h
+            if _strip(pr.netloc) == _strip(pp.netloc):
+                p = pr.path or "/"
+                if pr.query:
+                    p += "?" + pr.query
+                return p
+        return url
+
+    def request(self, method: str, url: str, *, data=None, headers=None,
+                files=None, cookies=None, timeout: float = 30.0) -> dict:
+        """Petició HTTP via XHR a la pàgina persistent."""
+        with self._serial:
+            from PySide6.QtCore import QThread
+            from PySide6.QtWidgets import QApplication
+
+            app = QApplication.instance()
+            if app is None:
+                return {"status": -1, "content": b"", "cookies": {}}
+
+            if QThread.currentThread() is app.thread():
+                return self._do_request(method, url, data=data,
+                                        headers=headers, files=files,
+                                        cookies=cookies, timeout=timeout)
+
+            event = threading.Event()
+            result = [{"status": -1, "content": b"", "cookies": {}}]
+
+            def _run():
+                result[0] = self._do_request(method, url, data=data,
+                                             headers=headers, files=files,
+                                             cookies=cookies, timeout=timeout)
+                event.set()
+
+            from PySide6.QtCore import QMetaObject, Qt
+            QMetaObject.invokeMethod(
+                app, _run, Qt.ConnectionType.QueuedConnection)
+            event.wait(timeout=timeout + 15)
+            return result[0]
+
+    def _do_request(self, method: str, url: str, *, data=None,
+                    headers=None, files=None, cookies=None,
+                    timeout: float = 30.0) -> dict:
+        from urllib.parse import urlparse
+
+        if self._base_url is None:
+            p = urlparse(url)
+            self._base_url = f"{p.scheme}://{p.netloc}"
+
+        self._ensure_page(self._base_url)
+
+        if cookies:
+            self._inject_cookies(cookies)
+
+        result = self._do_xhr(method, url, data, headers, files, timeout)
+
+        if result["status"] == 403:
+            print("[cf_solver] XHR 403, re-resolent CF…", file=sys.stderr)
+            self._page_ready = False
+            self._ensure_page(self._base_url)
+            if cookies:
+                self._inject_cookies(cookies)
+            result = self._do_xhr(method, url, data, headers, files, timeout)
+
+        result["cookies"] = dict(self._page_cookies)
+        return result
+
+    def _do_xhr(self, method: str, url: str, data, headers: dict | None,
+                files: dict | None, timeout: float) -> dict:
+        import base64 as b64mod
+        from PySide6.QtCore import QEventLoop, QTimer
+
+        page = self._page
+        loop = QEventLoop()
+        rel_url = self._make_relative(url)
+        timeout_ms = int(timeout * 1000)
+
+        skip_ct = files is not None
+        h_parts: list[str] = []
+        for hn, hv in (headers or {}).items():
+            hl = hn.lower()
+            if hl in ("cookie", "host", "connection", "content-length"):
+                continue
+            if skip_ct and hl == "content-type":
+                continue
+            h_parts.append(
+                f"x.setRequestHeader({json.dumps(hn)},{json.dumps(hv)});")
+        h_js = "".join(h_parts)
+
+        if files:
+            send_js = self._build_formdata_js(data, files)
+        elif data is not None:
+            if isinstance(data, dict):
+                from urllib.parse import urlencode
+                encoded = urlencode(data)
+            else:
+                encoded = str(data)
+            send_js = f"x.send({json.dumps(encoded)});"
+        else:
+            send_js = "x.send(null);"
+
+        js = (
+            "(function(){"
+            "window.__xr={d:0,s:0,b:''};"
+            "var x=new XMLHttpRequest();"
+            "x.responseType='arraybuffer';"
+            f"x.open({json.dumps(method)},{json.dumps(rel_url)},true);"
+            f"{h_js}"
+            f"x.timeout={timeout_ms};"
+            "x.onload=function(){"
+            "window.__xr.s=x.status;try{"
+            "var a=new Uint8Array(x.response||new ArrayBuffer(0));"
+            "var p=[];for(var i=0;i<a.length;i+=32768)"
+            "p.push(String.fromCharCode.apply(null,"
+            "a.subarray(i,Math.min(i+32768,a.length))));"
+            "window.__xr.b=btoa(p.join(''));"
+            "}catch(e){}"
+            "window.__xr.d=1;};"
+            "x.onerror=function(){window.__xr.s=-1;window.__xr.d=1;};"
+            "x.ontimeout=function(){window.__xr.s=-2;window.__xr.d=1;};"
+            f"{send_js}"
+            "})();"
+        )
+
+        print(f"[cf_solver] XHR {method} {rel_url[:80]} …", file=sys.stderr)
+        page.runJavaScript(js)
+
+        deadline = time.monotonic() + timeout + 2
+        status = 0
+        b64_data = ""
+
+        while time.monotonic() < deadline:
+            QTimer.singleShot(_POLL_MS, loop.quit)
+            loop.exec()
+
+            xr = [None]
+
+            def _read(val):
+                xr[0] = val
+
+            page.runJavaScript("window.__xr", _read)
+            QTimer.singleShot(100, loop.quit)
+            loop.exec()
+
+            r = xr[0]
+            if not isinstance(r, dict) or not r.get("d"):
+                continue
+
+            status = int(r.get("s", 0))
+            b64_data = str(r.get("b", ""))
+            break
+
+        try:
+            content = b64mod.b64decode(b64_data) if b64_data else b""
+        except Exception:  # noqa: BLE001
+            content = b""
+
+        print(f"[cf_solver] XHR {method} → {status}, "
+              f"{len(content)} bytes", file=sys.stderr)
+
+        return {"status": status, "content": content}
+
+    def _build_formdata_js(self, data, files: dict) -> str:
+        import base64 as b64mod
+
+        lines = ["var fd=new FormData();"]
+        for field, (fname, content, ctype) in files.items():
+            b64 = b64mod.b64encode(content).decode("ascii")
+            lines.append(
+                f"(function(){{var b=atob({json.dumps(b64)});"
+                f"var a=new Uint8Array(b.length);"
+                f"for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);"
+                f"fd.append({json.dumps(field)},"
+                f"new Blob([a],{{type:{json.dumps(ctype)}}}),{json.dumps(fname)});"
+                f"}})();"
+            )
+        if isinstance(data, dict):
+            for name, value in data.items():
+                lines.append(
+                    f"fd.append({json.dumps(name)},{json.dumps(str(value))});")
+        lines.append("x.send(fd);")
+        return "".join(lines)
+
 
 def setup() -> None:
-    """Registra el solver a ``ec.set_cf_solver``. Cridar des de app.py."""
+    """Registra el requester XHR a ``ec.set_cf_requester``. Cridar des de app.py."""
     global _instance
     if not _webengine_ok():
         return
     _instance = _Solver()
 
     import recomotor_conectors.marketplaces.ecooparts.client as ec
-    ec.set_cf_solver(_solve)
+    ec.set_cf_requester(_requester)
+
+
+def _requester(method: str, url: str, **kwargs) -> dict:
+    """Fa peticions HTTP via XHR a la pàgina persistent de QtWebEngine."""
+    if _instance is None:
+        return {"status": -1, "content": b"", "cookies": {}}
+    try:
+        return _instance.request(method, url, **kwargs)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[cf_solver] request excepció: {exc}", file=sys.stderr)
+        return {"status": -1, "content": b"", "cookies": {}}
 
 
 def _solve(url: str, **kwargs) -> dict[str, str]:
