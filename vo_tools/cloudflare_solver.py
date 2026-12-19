@@ -116,8 +116,9 @@ class _Solver:
         page = QWebEnginePage(profile)
         view = QWebEngineView()
         view.setPage(page)
-        view.resize(1, 1)
-        view.setVisible(False)
+        view.resize(640, 480)
+        view.move(-10000, -10000)
+        view.show()
         page.load(QUrl(url))
 
         loop = QEventLoop()
