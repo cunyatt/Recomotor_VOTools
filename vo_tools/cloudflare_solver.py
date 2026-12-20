@@ -513,17 +513,31 @@ class _Solver:
             body_js = ""
             fetch_body = "null"
 
+        _CK = 2000
+
         b64_encode_js = (
             "var a=new Uint8Array(buf);"
             "var p=[];for(var i=0;i<a.length;i+=32768)"
             "p.push(String.fromCharCode.apply(null,"
             "a.subarray(i,Math.min(i+32768,a.length))));"
-            "window.__xr.b=btoa(p.join(''));"
+            "var b64=btoa(p.join(''));"
+        )
+
+        chunk_send_js = (
+            f"var CK={_CK};"
+            "var n=Math.ceil(b64.length/CK)||1;"
+            "var ci=0;"
+            "function _nx(){"
+            "if(ci<n){"
+            "document.title='__XRC:'+ci+':'+n+':'+__s+':'"
+            "+b64.substring(ci*CK,(ci+1)*CK);"
+            "ci++;setTimeout(_nx,1);"
+            "}}"
+            "_nx();"
         )
 
         js = (
             "(function(){"
-            "window.__xr={b:''};"
             f"{body_js}"
             f"var ctrl=new AbortController();"
             f"var tid=setTimeout(function(){{ctrl.abort();}},{timeout_ms});"
@@ -540,12 +554,10 @@ class _Solver:
             "}).then(function(buf){"
             f"{b64_encode_js}"
             "clearTimeout(tid);"
-            "document.title='__XR__:'+JSON.stringify("
-            "{s:__s,b:window.__xr.b});"
+            f"{chunk_send_js}"
             "}).catch(function(e){"
             "clearTimeout(tid);"
-            "document.title='__XR__:'+JSON.stringify("
-            "{s:-1,e:String(e)});"
+            "document.title='__XRE:'+String(e);"
             "});"
             "})();"
         )
@@ -554,24 +566,33 @@ class _Solver:
         print(f"[cf_solver] fetch {method} {rel_url[:80]} "
               f"(page={page_url[:60]})", file=sys.stderr)
 
-        xr_result = [None]
+        xr_chunks: dict[int, str] = {}
+        xr_meta: list[int | None] = [None, None]
+        xr_error = [None]
 
         def _on_title(title):
-            if title.startswith("__XR__:"):
-                try:
-                    xr_result[0] = json.loads(title[7:])
-                except Exception:  # noqa: BLE001
-                    pass
+            if title.startswith("__XRC:"):
+                parts = title[6:].split(":", 3)
+                if len(parts) == 4:
+                    xr_chunks[int(parts[0])] = parts[3]
+                    xr_meta[0] = int(parts[1])
+                    xr_meta[1] = int(parts[2])
+            elif title.startswith("__XRE:"):
+                xr_error[0] = title[6:]
+
+        def _xr_done():
+            if xr_error[0] is not None:
+                return True
+            return xr_meta[0] is not None and len(xr_chunks) >= xr_meta[0]
 
         self._on_load = _on_title
         page.titleChanged.connect(_on_title)
         page.runJavaScript(js)
 
         status = 0
-        b64_data = ""
         completed = False
 
-        self._poll_wait(lambda: xr_result[0] is not None, timeout + 2)
+        self._poll_wait(_xr_done, timeout + 2)
 
         try:
             page.titleChanged.disconnect(_on_title)
@@ -579,13 +600,12 @@ class _Solver:
             pass
         self._on_load = None
 
-        if xr_result[0] is not None:
-            r = xr_result[0]
-            status = int(r.get("s", 0))
-            b64_data = str(r.get("b", ""))
-            err = str(r.get("e", ""))
-            if err:
-                print(f"[cf_solver] fetch error: {err}", file=sys.stderr)
+        b64_data = ""
+        if xr_error[0] is not None:
+            print(f"[cf_solver] fetch error: {xr_error[0]}", file=sys.stderr)
+        elif xr_meta[0] is not None and len(xr_chunks) >= xr_meta[0]:
+            status = xr_meta[1] or 0
+            b64_data = "".join(xr_chunks[i] for i in range(xr_meta[0]))
             completed = True
 
         try:
