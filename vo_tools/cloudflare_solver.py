@@ -198,12 +198,12 @@ class _Solver:
                                  'application/x-www-form-urlencoded');
             xhr.setRequestHeader('x-requested-with', 'XMLHttpRequest');
             xhr.onload = function() {{
-                window.__cf_login_status = xhr.status;
-                window.__cf_login_text = xhr.responseText;
+                document.title = '__XRLOGIN__:' + JSON.stringify(
+                    {{s: xhr.status, t: xhr.responseText}});
             }};
             xhr.onerror = function() {{
-                window.__cf_login_status = -1;
-                window.__cf_login_text = 'XHR error';
+                document.title = '__XRLOGIN__:' + JSON.stringify(
+                    {{s: -1, t: 'XHR error'}});
             }};
             var u = encodeURIComponent({u_json});
             var p = encodeURIComponent({p_json});
@@ -212,46 +212,40 @@ class _Solver:
         """
 
         print("[cf_solver] login XHR …", file=sys.stderr)
+
+        login_result = [None]
+
+        def _on_title(title):
+            if title.startswith("__XRLOGIN__:"):
+                try:
+                    login_result[0] = json.loads(title[12:])
+                except Exception:  # noqa: BLE001
+                    pass
+
+        page.titleChanged.connect(_on_title)
         page.runJavaScript(js)
 
         result: dict[str, str] = {}
         deadline = time.monotonic() + _LOGIN_TIMEOUT_S
 
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and login_result[0] is None:
             QTimer.singleShot(_POLL_MS, loop.quit)
             loop.exec()
 
-            done = [False]
-            status = [0]
-            text = [""]
+        try:
+            page.titleChanged.disconnect(_on_title)
+        except Exception:  # noqa: BLE001
+            pass
 
-            def _check_status(val):
-                status[0] = int(val) if val else 0
-                done[0] = status[0] != 0
-
-            page.runJavaScript(
-                "window.__cf_login_status || 0", _check_status)
-            QTimer.singleShot(100, loop.quit)
-            loop.exec()
-
-            if not done[0]:
-                continue
-
-            def _get_text(val):
-                text[0] = str(val) if val else ""
-
-            page.runJavaScript(
-                "window.__cf_login_text || ''", _get_text)
-            QTimer.singleShot(100, loop.quit)
-            loop.exec()
-
-            print(f"[cf_solver] login HTTP {status[0]}, "
-                  f"resp={text[0][:80]!r}", file=sys.stderr)
-
-            if status[0] == 200 and "&usuario=" in text[0]:
+        if login_result[0] is not None:
+            r = login_result[0]
+            status_code = int(r.get("s", 0))
+            text = str(r.get("t", ""))
+            print(f"[cf_solver] login HTTP {status_code}, "
+                  f"resp={text[:80]!r}", file=sys.stderr)
+            if status_code == 200 and "&usuario=" in text:
                 result["__cf_login_ok__"] = "1"
-                result["__cf_login_text__"] = text[0]
-            break
+                result["__cf_login_text__"] = text
 
         if not result:
             print("[cf_solver] login no reeixit", file=sys.stderr)
@@ -511,10 +505,11 @@ class _Solver:
 
         js = (
             "(function(){"
-            "window.__xr={d:0,s:0,b:'',e:''};"
+            "window.__xr={b:''};"
             f"{body_js}"
             f"var ctrl=new AbortController();"
             f"var tid=setTimeout(function(){{ctrl.abort();}},{timeout_ms});"
+            "var __s=0;"
             f"fetch({json.dumps(rel_url)},{{"
             f"method:{json.dumps(method)},"
             f"headers:{json.dumps(h_obj)},"
@@ -522,17 +517,17 @@ class _Solver:
             "credentials:'same-origin',"
             "signal:ctrl.signal"
             "}).then(function(r){"
-            "window.__xr.s=r.status;"
+            "__s=r.status;"
             "return r.arrayBuffer();"
             "}).then(function(buf){"
             f"{b64_encode_js}"
             "clearTimeout(tid);"
-            "window.__xr.d=1;"
+            "document.title='__XR__:'+JSON.stringify("
+            "{s:__s,b:window.__xr.b});"
             "}).catch(function(e){"
             "clearTimeout(tid);"
-            "window.__xr.s=-1;"
-            "window.__xr.e=String(e);"
-            "window.__xr.d=1;"
+            "document.title='__XR__:'+JSON.stringify("
+            "{s:-1,e:String(e)});"
             "});"
             "})();"
         )
@@ -540,6 +535,17 @@ class _Solver:
         page_url = page.url().toString()
         print(f"[cf_solver] fetch {method} {rel_url[:80]} "
               f"(page={page_url[:60]})", file=sys.stderr)
+
+        xr_result = [None]
+
+        def _on_title(title):
+            if title.startswith("__XR__:"):
+                try:
+                    xr_result[0] = json.loads(title[7:])
+                except Exception:  # noqa: BLE001
+                    pass
+
+        page.titleChanged.connect(_on_title)
         page.runJavaScript(js)
 
         deadline = time.monotonic() + timeout + 2
@@ -547,30 +553,23 @@ class _Solver:
         b64_data = ""
         completed = False
 
-        while time.monotonic() < deadline:
+        while time.monotonic() < deadline and xr_result[0] is None:
             QTimer.singleShot(_POLL_MS, loop.quit)
             loop.exec()
 
-            xr = [None]
+        try:
+            page.titleChanged.disconnect(_on_title)
+        except Exception:  # noqa: BLE001
+            pass
 
-            def _read(val):
-                xr[0] = val
-
-            page.runJavaScript("window.__xr", _read)
-            QTimer.singleShot(100, loop.quit)
-            loop.exec()
-
-            r = xr[0]
-            if not isinstance(r, dict) or not r.get("d"):
-                continue
-
+        if xr_result[0] is not None:
+            r = xr_result[0]
             status = int(r.get("s", 0))
             b64_data = str(r.get("b", ""))
             err = str(r.get("e", ""))
             if err:
                 print(f"[cf_solver] fetch error: {err}", file=sys.stderr)
             completed = True
-            break
 
         try:
             content = b64mod.b64decode(b64_data) if b64_data else b""
@@ -578,10 +577,12 @@ class _Solver:
             content = b""
 
         if not completed:
-            print(f"[cf_solver] fetch {method} TIMEOUT (no __xr.d)",
+            print(f"[cf_solver] fetch {method} TIMEOUT (no title signal)",
                   file=sys.stderr)
         print(f"[cf_solver] fetch {method} → {status}, "
               f"{len(content)} bytes", file=sys.stderr)
+
+        page.runJavaScript("document.title='ecooparts';")
 
         return {"status": status, "content": content}
 
