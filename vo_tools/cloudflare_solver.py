@@ -20,12 +20,30 @@ import sys
 import threading
 import time
 
+from PySide6.QtCore import QCoreApplication, QEvent, QObject
+
 _CF_TIMEOUT_S = 20
 _LOGIN_TIMEOUT_S = 10
 _POLL_MS = 200
 _CACHE_TTL_S = 25 * 60
 
 _instance = None
+
+# --- Cross-thread dispatch (compatible amb totes les versions de PySide6) ----
+
+_CALL_EVENT_TYPE = QEvent.Type(QEvent.registerEventType())
+
+
+class _CallEvent(QEvent):
+    def __init__(self, fn):
+        super().__init__(_CALL_EVENT_TYPE)
+        self.fn = fn
+
+
+class _EventReceiver(QObject):
+    def customEvent(self, event):
+        if isinstance(event, _CallEvent):
+            event.fn()
 
 
 def _webengine_ok() -> bool:
@@ -44,6 +62,7 @@ class _Solver:
         self._cache_time = 0.0
         self._serial = threading.Lock()
         self._profile = None
+        self._receiver = _EventReceiver()
         # Persistent page state (per fer XHR amb el TLS fingerprint correcte)
         self._page = None
         self._view = None
@@ -98,12 +117,10 @@ class _Solver:
                 result[0] = self._do_solve(url, login=login)
                 event.set()
 
-            from PySide6.QtCore import QMetaObject, Qt
-
             timeout = _CF_TIMEOUT_S + _LOGIN_TIMEOUT_S + 5 if login \
                 else _CF_TIMEOUT_S + 5
-            QMetaObject.invokeMethod(
-                app, _run_on_main, Qt.ConnectionType.QueuedConnection)
+            QCoreApplication.postEvent(
+                self._receiver, _CallEvent(_run_on_main))
             event.wait(timeout=timeout)
             return result[0]
 
@@ -403,9 +420,8 @@ class _Solver:
                                              cookies=cookies, timeout=timeout)
                 event.set()
 
-            from PySide6.QtCore import QMetaObject, Qt
-            QMetaObject.invokeMethod(
-                app, _run, Qt.ConnectionType.QueuedConnection)
+            QCoreApplication.postEvent(
+                self._receiver, _CallEvent(_run))
             event.wait(timeout=_CF_TIMEOUT_S + timeout + 30)
             return result[0]
 
