@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer
 
 _CF_TIMEOUT_S = 20
 _LOGIN_TIMEOUT_S = 10
@@ -43,7 +43,7 @@ class _CallEvent(QEvent):
 class _EventReceiver(QObject):
     def customEvent(self, event):
         if isinstance(event, _CallEvent):
-            event.fn()
+            QTimer.singleShot(0, event.fn)
 
 
 def _webengine_ok() -> bool:
@@ -545,6 +545,7 @@ class _Solver:
         deadline = time.monotonic() + timeout + 2
         status = 0
         b64_data = ""
+        completed = False
 
         while time.monotonic() < deadline:
             QTimer.singleShot(_POLL_MS, loop.quit)
@@ -568,6 +569,7 @@ class _Solver:
             err = str(r.get("e", ""))
             if err:
                 print(f"[cf_solver] fetch error: {err}", file=sys.stderr)
+            completed = True
             break
 
         try:
@@ -575,6 +577,9 @@ class _Solver:
         except Exception:  # noqa: BLE001
             content = b""
 
+        if not completed:
+            print(f"[cf_solver] fetch {method} TIMEOUT (no __xr.d)",
+                  file=sys.stderr)
         print(f"[cf_solver] fetch {method} → {status}, "
               f"{len(content)} bytes", file=sys.stderr)
 
