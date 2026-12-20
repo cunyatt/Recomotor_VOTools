@@ -15,6 +15,7 @@ El solver es registra a ``ec.set_cf_solver`` des de ``vo_tools/app.py``.
 
 from __future__ import annotations
 
+import gc as _gc
 import json
 import sys
 import threading
@@ -69,7 +70,10 @@ class _Solver:
         self._page_cookies: dict[str, str] = {}
         self._page_ready = False
         self._on_cookie = None
+        self._on_load = None
         self._base_url: str | None = None
+        self._poll_loop = None
+        self._poll_timer = None
 
     def _ensure_profile(self):
         if self._profile is not None:
@@ -92,6 +96,31 @@ class _Solver:
                          if not tok.startswith("QtWebEngine")))
         self._profile = p
         return p
+
+    def _poll_wait(self, check, timeout_s):
+        """Bloqueja fins check() retorna True o timeout. GC-safe per PySide6."""
+        from PySide6.QtCore import QEventLoop
+
+        loop = QEventLoop()
+        timer = QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(loop.quit)
+        self._poll_loop = loop
+        self._poll_timer = timer
+        _gc.disable()
+        try:
+            deadline = time.monotonic() + timeout_s
+            while time.monotonic() < deadline:
+                if check():
+                    return True
+                timer.start(_POLL_MS)
+                loop.exec()
+        finally:
+            _gc.enable()
+            timer.stop()
+            self._poll_loop = None
+            self._poll_timer = None
+        return False
 
     def solve(self, url: str, **kwargs) -> dict[str, str]:
         login = kwargs.get("login")
@@ -125,7 +154,7 @@ class _Solver:
             return result[0]
 
     def _do_solve(self, url: str, *, login=None) -> dict[str, str]:
-        from PySide6.QtCore import QEventLoop, QTimer, QUrl
+        from PySide6.QtCore import QUrl
         from PySide6.QtWebEngineCore import QWebEnginePage
         from PySide6.QtWebEngineWidgets import QWebEngineView
 
@@ -144,6 +173,7 @@ class _Solver:
             if name == "cf_clearance":
                 solved = True
 
+        self._on_cookie = on_cookie
         store = profile.cookieStore()
         store.cookieAdded.connect(on_cookie)
 
@@ -155,11 +185,7 @@ class _Solver:
         view.show()
         page.load(QUrl(url))
 
-        loop = QEventLoop()
-        deadline = time.monotonic() + _CF_TIMEOUT_S
-        while time.monotonic() < deadline and not solved:
-            QTimer.singleShot(_POLL_MS, loop.quit)
-            loop.exec()
+        self._poll_wait(lambda: solved, _CF_TIMEOUT_S)
 
         has_cf = "cf_clearance" in cookies
         print(f"[cf_solver] CF: {len(cookies)} cookies, "
@@ -168,9 +194,10 @@ class _Solver:
         if login:
             username, password = login
             cookies.update(
-                self._do_login(page, loop, username, password))
+                self._do_login(page, username, password))
 
         store.cookieAdded.disconnect(on_cookie)
+        self._on_cookie = None
         page.setUrl(QUrl("about:blank"))
         view.close()
         view.deleteLater()
@@ -183,10 +210,8 @@ class _Solver:
 
         return cookies
 
-    def _do_login(self, page, loop, username: str, password: str) -> dict[str, str]:
+    def _do_login(self, page, username: str, password: str) -> dict[str, str]:
         """Fa login via XHR des de dins la pàgina (mateix TLS fingerprint)."""
-        from PySide6.QtCore import QTimer
-
         u_json = json.dumps(username)
         p_json = json.dumps(password)
 
@@ -222,20 +247,18 @@ class _Solver:
                 except Exception:  # noqa: BLE001
                     pass
 
+        self._on_load = _on_title
         page.titleChanged.connect(_on_title)
         page.runJavaScript(js)
 
         result: dict[str, str] = {}
-        deadline = time.monotonic() + _LOGIN_TIMEOUT_S
-
-        while time.monotonic() < deadline and login_result[0] is None:
-            QTimer.singleShot(_POLL_MS, loop.quit)
-            loop.exec()
+        self._poll_wait(lambda: login_result[0] is not None, _LOGIN_TIMEOUT_S)
 
         try:
             page.titleChanged.disconnect(_on_title)
         except Exception:  # noqa: BLE001
             pass
+        self._on_load = None
 
         if login_result[0] is not None:
             r = login_result[0]
@@ -261,7 +284,7 @@ class _Solver:
 
         self._destroy_page()
 
-        from PySide6.QtCore import QEventLoop, QTimer, QUrl
+        from PySide6.QtCore import QUrl
         from PySide6.QtWebEngineCore import QWebEnginePage
         from PySide6.QtWebEngineWidgets import QWebEngineView
 
@@ -286,6 +309,7 @@ class _Solver:
                   file=sys.stderr)
 
         self._on_cookie = on_cookie
+        self._on_load = on_load
         store = profile.cookieStore()
         store.cookieAdded.connect(on_cookie)
 
@@ -298,27 +322,22 @@ class _Solver:
         view.show()
         page.load(QUrl(base_url))
 
-        loop = QEventLoop()
         start = time.monotonic()
-        deadline = start + _CF_TIMEOUT_S
 
-        while time.monotonic() < deadline and not solved:
-            QTimer.singleShot(_POLL_MS, loop.quit)
-            loop.exec()
-            if load_count[0] > 0 and not solved and \
-               (time.monotonic() - start) > 5:
+        def _page_loaded():
+            if solved:
+                return True
+            if load_count[0] > 0 and (time.monotonic() - start) > 5:
                 print("[cf_solver] pàgina carregada sense CF challenge",
                       file=sys.stderr)
-                break
+                return True
+            return False
+
+        self._poll_wait(_page_loaded, _CF_TIMEOUT_S)
 
         if solved:
             loads_before = load_count[0]
-            post_deadline = time.monotonic() + 15
-            while time.monotonic() < post_deadline:
-                if load_count[0] > loads_before:
-                    break
-                QTimer.singleShot(_POLL_MS, loop.quit)
-                loop.exec()
+            self._poll_wait(lambda: load_count[0] > loads_before, 15)
             if load_count[0] > loads_before:
                 print("[cf_solver] pàgina post-CF carregada", file=sys.stderr)
             else:
@@ -326,6 +345,7 @@ class _Solver:
                       file=sys.stderr)
 
         page.loadFinished.disconnect(on_load)
+        self._on_load = None
 
         page_url = page.url().toString()
         has_cf = "cf_clearance" in self._page_cookies
@@ -460,10 +480,8 @@ class _Solver:
     def _do_xhr(self, method: str, url: str, data, headers: dict | None,
                 files: dict | None, timeout: float) -> dict:
         import base64 as b64mod
-        from PySide6.QtCore import QEventLoop, QTimer
 
         page = self._page
-        loop = QEventLoop()
         rel_url = self._make_relative(url)
         timeout_ms = int(timeout * 1000)
 
@@ -545,22 +563,21 @@ class _Solver:
                 except Exception:  # noqa: BLE001
                     pass
 
+        self._on_load = _on_title
         page.titleChanged.connect(_on_title)
         page.runJavaScript(js)
 
-        deadline = time.monotonic() + timeout + 2
         status = 0
         b64_data = ""
         completed = False
 
-        while time.monotonic() < deadline and xr_result[0] is None:
-            QTimer.singleShot(_POLL_MS, loop.quit)
-            loop.exec()
+        self._poll_wait(lambda: xr_result[0] is not None, timeout + 2)
 
         try:
             page.titleChanged.disconnect(_on_title)
         except Exception:  # noqa: BLE001
             pass
+        self._on_load = None
 
         if xr_result[0] is not None:
             r = xr_result[0]
