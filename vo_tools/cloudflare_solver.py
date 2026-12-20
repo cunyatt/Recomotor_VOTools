@@ -20,12 +20,30 @@ import sys
 import threading
 import time
 
+from PySide6.QtCore import QCoreApplication, QEvent, QObject
+
 _CF_TIMEOUT_S = 20
 _LOGIN_TIMEOUT_S = 10
 _POLL_MS = 200
 _CACHE_TTL_S = 25 * 60
 
 _instance = None
+
+# --- Cross-thread dispatch (compatible amb totes les versions de PySide6) ----
+
+_CALL_EVENT_TYPE = QEvent.Type(QEvent.registerEventType())
+
+
+class _CallEvent(QEvent):
+    def __init__(self, fn):
+        super().__init__(_CALL_EVENT_TYPE)
+        self.fn = fn
+
+
+class _EventReceiver(QObject):
+    def customEvent(self, event):
+        if isinstance(event, _CallEvent):
+            event.fn()
 
 
 def _webengine_ok() -> bool:
@@ -44,6 +62,7 @@ class _Solver:
         self._cache_time = 0.0
         self._serial = threading.Lock()
         self._profile = None
+        self._receiver = _EventReceiver()
         # Persistent page state (per fer XHR amb el TLS fingerprint correcte)
         self._page = None
         self._view = None
@@ -98,12 +117,10 @@ class _Solver:
                 result[0] = self._do_solve(url, login=login)
                 event.set()
 
-            from PySide6.QtCore import QMetaObject, Qt
-
             timeout = _CF_TIMEOUT_S + _LOGIN_TIMEOUT_S + 5 if login \
                 else _CF_TIMEOUT_S + 5
-            QMetaObject.invokeMethod(
-                app, _run_on_main, Qt.ConnectionType.QueuedConnection)
+            QCoreApplication.postEvent(
+                self._receiver, _CallEvent(_run_on_main))
             event.wait(timeout=timeout)
             return result[0]
 
@@ -256,6 +273,7 @@ class _Solver:
 
         profile = self._ensure_profile()
         solved = False
+        load_count = [0]
 
         print(f"[cf_solver] pàgina persistent per {base_url} …",
               file=sys.stderr)
@@ -268,11 +286,17 @@ class _Solver:
             if name == "cf_clearance":
                 solved = True
 
+        def on_load(ok):
+            load_count[0] += 1
+            print(f"[cf_solver] loadFinished #{load_count[0]} ok={ok}",
+                  file=sys.stderr)
+
         self._on_cookie = on_cookie
         store = profile.cookieStore()
         store.cookieAdded.connect(on_cookie)
 
         page = QWebEnginePage(profile)
+        page.loadFinished.connect(on_load)
         view = QWebEngineView()
         view.setPage(page)
         view.resize(640, 480)
@@ -281,14 +305,39 @@ class _Solver:
         page.load(QUrl(base_url))
 
         loop = QEventLoop()
-        deadline = time.monotonic() + _CF_TIMEOUT_S
+        start = time.monotonic()
+        deadline = start + _CF_TIMEOUT_S
+
         while time.monotonic() < deadline and not solved:
             QTimer.singleShot(_POLL_MS, loop.quit)
             loop.exec()
+            if load_count[0] > 0 and not solved and \
+               (time.monotonic() - start) > 5:
+                print("[cf_solver] pàgina carregada sense CF challenge",
+                      file=sys.stderr)
+                break
 
+        if solved:
+            loads_before = load_count[0]
+            post_deadline = time.monotonic() + 15
+            while time.monotonic() < post_deadline:
+                if load_count[0] > loads_before:
+                    break
+                QTimer.singleShot(_POLL_MS, loop.quit)
+                loop.exec()
+            if load_count[0] > loads_before:
+                print("[cf_solver] pàgina post-CF carregada", file=sys.stderr)
+            else:
+                print("[cf_solver] AVÍS: post-CF loadFinished no rebut",
+                      file=sys.stderr)
+
+        page.loadFinished.disconnect(on_load)
+
+        page_url = page.url().toString()
         has_cf = "cf_clearance" in self._page_cookies
         print(f"[cf_solver] persistent: {len(self._page_cookies)} cookies, "
-              f"cf_clearance={'sí' if has_cf else 'no'}", file=sys.stderr)
+              f"cf_clearance={'sí' if has_cf else 'no'}, "
+              f"url={page_url}", file=sys.stderr)
 
         self._page = page
         self._view = view
@@ -371,10 +420,9 @@ class _Solver:
                                              cookies=cookies, timeout=timeout)
                 event.set()
 
-            from PySide6.QtCore import QMetaObject, Qt
-            QMetaObject.invokeMethod(
-                app, _run, Qt.ConnectionType.QueuedConnection)
-            event.wait(timeout=timeout + 15)
+            QCoreApplication.postEvent(
+                self._receiver, _CallEvent(_run))
+            event.wait(timeout=_CF_TIMEOUT_S + timeout + 30)
             return result[0]
 
     def _do_request(self, method: str, url: str, *, data=None,
@@ -387,6 +435,17 @@ class _Solver:
             self._base_url = f"{p.scheme}://{p.netloc}"
 
         self._ensure_page(self._base_url)
+
+        if self._page is not None:
+            actual = self._page.url().toString()
+            ap = urlparse(actual)
+            if ap.netloc:
+                self._base_url = f"{ap.scheme}://{ap.netloc}"
+            elif actual in ("about:blank", ""):
+                print("[cf_solver] pàgina a about:blank, recreant…",
+                      file=sys.stderr)
+                self._page_ready = False
+                self._ensure_page(self._base_url)
 
         if cookies:
             self._inject_cookies(cookies)
@@ -414,54 +473,73 @@ class _Solver:
         rel_url = self._make_relative(url)
         timeout_ms = int(timeout * 1000)
 
-        skip_ct = files is not None
-        h_parts: list[str] = []
+        _FORBIDDEN = frozenset((
+            "cookie", "host", "connection", "content-length",
+            "origin", "referer", "user-agent", "accept-encoding",
+        ))
+        h_obj: dict[str, str] = {}
         for hn, hv in (headers or {}).items():
             hl = hn.lower()
-            if hl in ("cookie", "host", "connection", "content-length"):
+            if hl in _FORBIDDEN:
                 continue
-            if skip_ct and hl == "content-type":
+            if files is not None and hl == "content-type":
                 continue
-            h_parts.append(
-                f"x.setRequestHeader({json.dumps(hn)},{json.dumps(hv)});")
-        h_js = "".join(h_parts)
+            h_obj[hn] = hv
 
         if files:
-            send_js = self._build_formdata_js(data, files)
+            body_js = self._build_formdata_js(data, files)
+            fetch_body = "fd"
         elif data is not None:
             if isinstance(data, dict):
                 from urllib.parse import urlencode
                 encoded = urlencode(data)
             else:
                 encoded = str(data)
-            send_js = f"x.send({json.dumps(encoded)});"
+            body_js = ""
+            fetch_body = json.dumps(encoded)
         else:
-            send_js = "x.send(null);"
+            body_js = ""
+            fetch_body = "null"
 
-        js = (
-            "(function(){"
-            "window.__xr={d:0,s:0,b:''};"
-            "var x=new XMLHttpRequest();"
-            "x.responseType='arraybuffer';"
-            f"x.open({json.dumps(method)},{json.dumps(rel_url)},true);"
-            f"{h_js}"
-            f"x.timeout={timeout_ms};"
-            "x.onload=function(){"
-            "window.__xr.s=x.status;try{"
-            "var a=new Uint8Array(x.response||new ArrayBuffer(0));"
+        b64_encode_js = (
+            "var a=new Uint8Array(buf);"
             "var p=[];for(var i=0;i<a.length;i+=32768)"
             "p.push(String.fromCharCode.apply(null,"
             "a.subarray(i,Math.min(i+32768,a.length))));"
             "window.__xr.b=btoa(p.join(''));"
-            "}catch(e){}"
-            "window.__xr.d=1;};"
-            "x.onerror=function(){window.__xr.s=-1;window.__xr.d=1;};"
-            "x.ontimeout=function(){window.__xr.s=-2;window.__xr.d=1;};"
-            f"{send_js}"
+        )
+
+        js = (
+            "(function(){"
+            "window.__xr={d:0,s:0,b:'',e:''};"
+            f"{body_js}"
+            f"var ctrl=new AbortController();"
+            f"var tid=setTimeout(function(){{ctrl.abort();}},{timeout_ms});"
+            f"fetch({json.dumps(rel_url)},{{"
+            f"method:{json.dumps(method)},"
+            f"headers:{json.dumps(h_obj)},"
+            f"body:{fetch_body},"
+            "credentials:'same-origin',"
+            "signal:ctrl.signal"
+            "}).then(function(r){"
+            "window.__xr.s=r.status;"
+            "return r.arrayBuffer();"
+            "}).then(function(buf){"
+            f"{b64_encode_js}"
+            "clearTimeout(tid);"
+            "window.__xr.d=1;"
+            "}).catch(function(e){"
+            "clearTimeout(tid);"
+            "window.__xr.s=-1;"
+            "window.__xr.e=String(e);"
+            "window.__xr.d=1;"
+            "});"
             "})();"
         )
 
-        print(f"[cf_solver] XHR {method} {rel_url[:80]} …", file=sys.stderr)
+        page_url = page.url().toString()
+        print(f"[cf_solver] fetch {method} {rel_url[:80]} "
+              f"(page={page_url[:60]})", file=sys.stderr)
         page.runJavaScript(js)
 
         deadline = time.monotonic() + timeout + 2
@@ -487,6 +565,9 @@ class _Solver:
 
             status = int(r.get("s", 0))
             b64_data = str(r.get("b", ""))
+            err = str(r.get("e", ""))
+            if err:
+                print(f"[cf_solver] fetch error: {err}", file=sys.stderr)
             break
 
         try:
@@ -494,7 +575,7 @@ class _Solver:
         except Exception:  # noqa: BLE001
             content = b""
 
-        print(f"[cf_solver] XHR {method} → {status}, "
+        print(f"[cf_solver] fetch {method} → {status}, "
               f"{len(content)} bytes", file=sys.stderr)
 
         return {"status": status, "content": content}
@@ -517,7 +598,6 @@ class _Solver:
             for name, value in data.items():
                 lines.append(
                     f"fd.append({json.dumps(name)},{json.dumps(str(value))});")
-        lines.append("x.send(fd);")
         return "".join(lines)
 
 
