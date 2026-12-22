@@ -434,6 +434,12 @@ class PantallaLote(QWidget):
                 self.info.mostrar(f"Pedido {pedido} copiado: pégalo en el buscador de "
                                   f"{self.TITULO}.", "ok")
             return
+        if columna == self.tabla.columnCount() - 1:
+            # «Detalle» puede salir cortado: entero en una ventana (se puede copiar).
+            detalle = self.tabla.valor(fila, columna)
+            if detalle:
+                avisar(self, f"Detalle · {self.tabla.valor(fila, self.COL_DESTACADA)}", detalle)
+            return
         if columna != self.col_presupuesto:
             return
         item = self.tabla.item(fila, columna)
@@ -483,6 +489,9 @@ class PantallaLote(QWidget):
             filas.append(celdas)
             tonos.append(tono)
         self.tabla.set_filas(filas, tonos, claves=[self.clave(c) for c in self.clasifs])
+        for f in range(self.tabla.rowCount()):
+            detalle = self.tabla.item(f, self.tabla.columnCount() - 1)
+            detalle.setToolTip(detalle.text())
         if self.COPIAR_PEDIDO:
             for f in range(self.tabla.rowCount()):
                 self.tabla.item(f, self.COL_DESTACADA).setToolTip("Pulsa para copiar el pedido")

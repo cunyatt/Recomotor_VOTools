@@ -311,3 +311,22 @@ def test_si_falla_telegram_se_avisa_al_reintentar(hechos, monkeypatch):
     assert "Ubicación: EST1 M02" in hechos[0][1]
     assert service.avisos_pendientes() == set()
     assert not service._clasificar_uno(None, None, correo).falta_telegram
+
+
+def test_el_detalle_se_puede_ver_entero(pantalla_lote, monkeypatch):
+    from vo_tools.cancelaciones.widget import CancelacionesWidget
+    from vo_tools.lote import Resultado
+    from vo_tools.ui import lote as lote_ui
+
+    w = pantalla_lote(CancelacionesWidget)
+    c = _clasif(service.MODO_CANCELAR, plataforma=cx.RF)
+    error = "Telegram: Bad Request: chat not found (ya hecho: Almacén cancelado)"
+    w.clasifs = [c]
+    w.resultados = {c.clave: Resultado(c.clave, "ERROR", error)}
+    w._pintar()
+    col = w.tabla.columnCount() - 1
+    assert w.tabla.item(0, col).toolTip() == error
+    vistos = []
+    monkeypatch.setattr(lote_ui, "avisar", lambda padre, titulo, texto: vistos.append((titulo, texto)))
+    w.tabla.cellClicked.emit(0, col)
+    assert vistos == [("Detalle · 5054436", error)]

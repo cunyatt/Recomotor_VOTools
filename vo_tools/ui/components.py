@@ -275,7 +275,9 @@ def confirmar(parent: QWidget | None, titulo: str, texto: str) -> bool:
 def avisar(parent: QWidget | None, titulo: str, texto: str, tono: str = "info") -> None:
     icono = {"error": QMessageBox.Icon.Critical,
              "aviso": QMessageBox.Icon.Warning}.get(tono, QMessageBox.Icon.Information)
-    QMessageBox(icono, titulo, texto, QMessageBox.StandardButton.Ok, parent).exec()
+    caja = QMessageBox(icono, titulo, texto, QMessageBox.StandardButton.Ok, parent)
+    caja.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    caja.exec()
 
 
 class Divisor(QFrame):
