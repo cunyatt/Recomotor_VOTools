@@ -4,6 +4,7 @@ las capturas reales del 04/11/2026 (RF 5054436 / VO-2631145 / Almacén 72424).
 Sin red: todo falso."""
 
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -279,3 +280,34 @@ def test_recogido_ya_informado_no_se_repite(hechos, monkeypatch):
     r = _procesar(_clasif(service.MODO_YA_RECOGIDO, plataforma=cx.RF))
     assert "ya estaba informado" in r[0].detalle.lower()
     assert [h[0] for h in hechos] == ["buscar", "leido"]
+
+
+def test_si_falla_telegram_se_avisa_al_reintentar(hechos, monkeypatch):
+    """Tras cancelar, Almacén ya da «pendiente de cancelación»: el aviso que
+    falló no se puede perder, y una vez enviado no se repite."""
+    enviar = service.tg.enviar_mensaje
+
+    def falla(*a):
+        raise service.tg.TelegramError("Telegram: error de red")
+
+    monkeypatch.setattr(service.tg, "enviar_mensaje", falla)
+    r = _procesar(_clasif(service.MODO_CANCELAR, plataforma=cx.RF))
+    assert r[0].estado == "ERROR" and "ya hecho: Almacén cancelado" in r[0].detalle
+    assert service.avisos_pendientes() == {72424}
+
+    estado = SimpleNamespace(almacen_id=72424, estado_id=al.ESTADO_PENDIENTE_CANCELACION,
+                             estado_nombre="Pendiente de cancelación", updated_at="")
+    monkeypatch.setattr(service.tg, "enviar_mensaje", enviar)
+    monkeypatch.setattr(service, "_ventas", lambda *a: [_venta()])
+    monkeypatch.setattr(service.al, "buscar_estados_almacen", lambda *a: [estado])
+    monkeypatch.setattr(service, "piezas_erp", lambda *a: [
+        service.erp.PiezaErp(1, "1021177", 2, "", "conmutador", "", "EST1 M02")])
+    correo = cx.CorreoCancelacion(cx.RF, "5054436", "asunto", None, "x@y", gmail_id="g1")
+    c = service._clasificar_uno(None, None, correo)
+    assert c.falta_telegram and "Telegram: apartar la pieza" in service.pasos(c)
+    hechos.clear()
+    assert _procesar(c)[0].estado == "OK"
+    assert [h[0] for h in hechos] == ["telegram", "vo_anular", "leido"]
+    assert "Ubicación: EST1 M02" in hechos[0][1]
+    assert service.avisos_pendientes() == set()
+    assert not service._clasificar_uno(None, None, correo).falta_telegram

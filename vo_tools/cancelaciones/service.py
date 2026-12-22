@@ -11,6 +11,8 @@ estado del pedido en Almacén (reglas del usuario 04/11/2026):
 - Descargado / Asignado / Completado → Almacén «Cancelar pedido» (estado 7)
   y mensaje al grupo de Telegram del almacén para que aparten la pieza.
 - Ya «Pendiente de cancelación» o «Cancelado» en Almacén → solo lo demás.
+  Si el mensaje a Telegram falló después de cancelar, queda apuntado en este PC
+  (``avisos_pendientes``) y se envía al volver a procesar el pedido.
 - «Recogido» → no se puede anular: a B-Parts se le contesta que ya ha salido
   (Ovoko y RF: revisar a mano).
 - Después, en todos: anular la venta en VO (devolución total), contestar a
@@ -22,6 +24,7 @@ Capturas reales (04/11/2026, RF 5054436 / VO-2631145 / Almacén 72424) en
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 
 import httpx
@@ -32,6 +35,7 @@ import src.marketplaces.almacen.client as al
 import src.marketplaces.erp.client as erp
 import src.mensajeria.telegram as tg
 from src.correo import cancelaciones as cx
+from recomotor_conectors import credencials
 from recomotor_conectors.correo import gmail
 from vo_tools.consultas_almacen.service import texto_mensaje
 from vo_tools.lote import (
@@ -75,6 +79,7 @@ class ClasifCancelacion:
     piezas_erp: list[erp.PiezaErp] = field(default_factory=list)  # con ubicación (Telegram)
     almacen_id: int = 0
     almacen_estado: str = ""
+    falta_telegram: bool = False    # cancelado antes, pero el aviso a Telegram falló
     ya_contestado: bool = False     # en el hilo ya hay una respuesta nuestra posterior
     aviso: str = ""
     error: str = ""
@@ -82,6 +87,36 @@ class ClasifCancelacion:
     @property
     def clave(self) -> str:
         return f"{self.correo.plataforma}:{self.correo.pedido or self.correo.gmail_id}"
+
+
+# --- Avisos a Telegram que faltan -----------------------------------------------
+# Al cancelar en Almacén el pedido pasa a «pendiente de cancelación». Si Telegram
+# falla justo después, en el siguiente intento ya no se sabría que falta avisar.
+
+_FICHERO_AVISOS = "votools_avisos_almacen_pendientes.json"
+
+
+def avisos_pendientes() -> set[int]:
+    """IDs de Almacén cancelados desde aquí sin avisar aún por Telegram."""
+    try:
+        datos = json.loads((credencials.appdata_dir() / _FICHERO_AVISOS)
+                           .read_text(encoding="utf-8"))
+        return {int(i) for i in datos}
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def _apuntar_aviso(almacen_id: int, *, pendiente: bool) -> None:
+    """Si no se puede escribir no se para la cancelación."""
+    ids = avisos_pendientes()
+    nuevos = ids | {almacen_id} if pendiente else ids - {almacen_id}
+    if nuevos == ids:
+        return
+    try:
+        (credencials.appdata_dir() / _FICHERO_AVISOS).write_text(
+            json.dumps(sorted(nuevos)), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def ya_contestado(sg: gmail.SesionGmail, cli: httpx.Client, c: cx.CorreoCancelacion) -> bool:
@@ -108,6 +143,10 @@ def piezas_erp(sesion, cli, venta: dict) -> list[erp.PiezaErp]:
         pieza = erp.buscar_por_id(sesion, cli, idp) if idp else None
         salida.append(pieza or erp.PiezaErp(0, idp, 0, "", str(p.get("nombre") or "")))
     return salida
+
+
+def avisa_telegram(c: ClasifCancelacion) -> bool:
+    return c.mode == MODO_CANCELAR or c.falta_telegram
 
 
 def _clasificar_uno(sesion, cli, c: cx.CorreoCancelacion) -> ClasifCancelacion:
@@ -141,7 +180,8 @@ def _clasificar_uno(sesion, cli, c: cx.CorreoCancelacion) -> ClasifCancelacion:
     r.almacen_id, r.almacen_estado = e.almacen_id, e.estado_nombre
     if not r.aviso:
         r.mode = _ESTADO_ALMACEN_MODO.get(e.estado_id, MODO_CANCELAR)
-    if r.mode == MODO_CANCELAR and r.venta_raw:
+    r.falta_telegram = r.mode == MODO_EN_CANCELACION and r.almacen_id in avisos_pendientes()
+    if avisa_telegram(r) and r.venta_raw:
         r.piezas_erp = piezas_erp(sesion, cli, r.venta_raw)
     return r
 
@@ -215,7 +255,9 @@ def pasos(c: ClasifCancelacion) -> list[str]:
     if c.mode == MODO_PENDIENTE_DESCARGA:
         salida += ["Almacén: cancelar", "Almacén: eliminar"]
     elif c.mode == MODO_CANCELAR:
-        salida += ["Almacén: cancelar", "Telegram: apartar la pieza"]
+        salida.append("Almacén: cancelar")
+    if avisa_telegram(c):
+        salida.append("Telegram: apartar la pieza")
     if c.mode in _MODOS_CON_VENTA and not c.venta_cancelada:
         salida.append(f"VO: anular {c.venta}")
     if c.correo.plataforma == cx.BPARTS:
@@ -240,14 +282,17 @@ def texto_telegram(c: ClasifCancelacion) -> str:
 def _procesar_uno(sesion, sg, cli, c: ClasifCancelacion, firma: str,
                   telegram: tuple[str, str] | None, hecho: list[str]) -> None:
     if c.mode in (MODO_PENDIENTE_DESCARGA, MODO_CANCELAR):
+        if c.mode == MODO_CANCELAR:
+            _apuntar_aviso(c.almacen_id, pendiente=True)
         al.cancelar_pedido(sesion, cli, c.almacen_id)
         hecho.append("Almacén cancelado")
         if c.mode == MODO_PENDIENTE_DESCARGA:
             al.eliminar_pendiente_cancelacion(sesion, cli, c.almacen_id)
             hecho.append("Almacén eliminado")
-        else:
-            tg.enviar_mensaje(cli, *telegram, texto_telegram(c))
-            hecho.append("avisado el almacén")
+    if avisa_telegram(c):
+        tg.enviar_mensaje(cli, *telegram, texto_telegram(c))
+        _apuntar_aviso(c.almacen_id, pendiente=False)
+        hecho.append("avisado el almacén")
     if c.mode in _MODOS_CON_VENTA and not c.venta_cancelada:
         devolucion = vp.anular_venta(sesion, cli, c.venta_raw)
         hecho.append(f"VO anulada (devolución {devolucion.get('id')})")
@@ -282,7 +327,7 @@ def procesar_cancelaciones(elegidos, *, confirmado: bool, dry_run: bool,
     resultados = []
     sesion = vc.SesionVO()
     sg = gmail.SesionGmail()
-    telegram = (tg.cargar_credenciales() if any(c.mode == MODO_CANCELAR for c in elegidos)
+    telegram = (tg.cargar_credenciales() if any(avisa_telegram(c) for c in elegidos)
                 else None)
     with httpx.Client(timeout=60.0) as cli:
         envia = any(c.correo.plataforma == cx.BPARTS or c.mode == MODO_YA_RECOGIDO
