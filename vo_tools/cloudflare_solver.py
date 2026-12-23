@@ -1,36 +1,52 @@
-"""Resol challenges de Cloudflare usant QtWebEngine (ja inclòs amb PySide6).
+"""Resol challenges de Cloudflare a ecooparts.com amb QtWebEngine.
 
-Quan curl-cffi rep un 403 d'ecooparts.com, el solver obre la pàgina
-en un QWebEngineView ocult, espera que Cloudflare resolgui el challenge
-de JavaScript automàticament (~5 s), i retorna els cookies resultants
-(incloent cf_clearance).
+Una sola pàgina persistent fa TOTES les peticions via ``fetch`` des de dins
+del document, de manera que l'empremta TLS, el User-Agent i la cookie
+``cf_clearance`` són sempre del mateix client. Canviar d'enginy entre el
+challenge i les dades invalida la cookie; per això no es fa servir curl_cffi
+en aquest connector quan el solver està actiu.
 
-Quan es passa ``login=(username, password)``, el solver també fa el login
-via XHR des de dins la pàgina (mateix TLS fingerprint que el challenge),
-evitant que Cloudflare bloquegi el POST des de curl-cffi o httpx.
+Transport de respostes: el cos es queda en un buffer JavaScript i es llegeix
+amb ``runJavaScript`` per trossos de 256 KB. No s'usa ``document.title``
+perquè Blink coalesceix els canvis de títol i es perdien trossos en respostes
+grans (data.php amb moltes files, HTML de ?pag=vpe, PDFs de factura).
 
 Requereix PySide6.QtWebEngineWidgets i una QApplication en execució.
-El solver es registra a ``ec.set_cf_solver`` des de ``vo_tools/app.py``.
+``setup()`` es crida des de ``vo_tools/app.py``.
 """
 
 from __future__ import annotations
 
-import gc as _gc
+import base64 as _b64
 import json
 import sys
 import threading
 import time
+from urllib.parse import urlencode, urlparse
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer
 
-_CF_TIMEOUT_S = 20
-_LOGIN_TIMEOUT_S = 10
-_POLL_MS = 200
-_CACHE_TTL_S = 25 * 60
+_CF_TIMEOUT_S = 25          # resoldre el challenge
+_LOGIN_TIMEOUT_S = 15       # POST de login
+_POLL_MS = 100
+_READ_SLICE = 262144        # 256 KB per lectura de resposta
+_WARM_PATH = "/backoffice/"  # on és la protecció, no l'arrel
+_RETRY_BACKOFF_S = 0.8
+
+# Headers que el navegador gestiona sol i no s'han de passar a fetch().
+_FORBIDDEN = frozenset((
+    "cookie", "host", "connection", "content-length",
+    "origin", "referer", "user-agent", "accept-encoding",
+))
 
 _instance = None
 
-# --- Cross-thread dispatch (compatible amb totes les versions de PySide6) ----
+
+class _SolverError(RuntimeError):
+    """No s'ha pogut preparar la pàgina o resoldre el challenge."""
+
+
+# --- Cross-thread dispatch --------------------------------------------------
 
 _CALL_EVENT_TYPE = QEvent.Type(QEvent.registerEventType())
 
@@ -44,7 +60,7 @@ class _CallEvent(QEvent):
 class _EventReceiver(QObject):
     def customEvent(self, event):
         if isinstance(event, _CallEvent):
-            QTimer.singleShot(0, event.fn)
+            event.fn()
 
 
 def _webengine_ok() -> bool:
@@ -55,25 +71,29 @@ def _webengine_ok() -> bool:
         return False
 
 
+def _strip_qt_ua(ua: str) -> str:
+    """Treu el token QtWebEngine/x.y del User-Agent.
+
+    Cloudflare compara l'UA amb l'empremta; el token delator fa nosa.
+    """
+    return " ".join(t for t in ua.split() if not t.startswith("QtWebEngine"))
+
+
 class _Solver:
-    """Creat al main thread; invocable des de qualsevol fil."""
+    """Creat al fil principal; invocable des de qualsevol fil."""
 
     def __init__(self) -> None:
-        self._cached: dict[str, str] = {}
-        self._cache_time = 0.0
         self._serial = threading.Lock()
         self._profile = None
         self._receiver = _EventReceiver()
-        # Persistent page state (per fer XHR amb el TLS fingerprint correcte)
         self._page = None
         self._view = None
-        self._page_cookies: dict[str, str] = {}
         self._page_ready = False
+        self._page_cookies: dict[str, str] = {}
         self._on_cookie = None
-        self._on_load = None
         self._base_url: str | None = None
-        self._poll_loop = None
-        self._poll_timer = None
+
+    # --- Perfil i pàgina ---------------------------------------------------
 
     def _ensure_profile(self):
         if self._profile is not None:
@@ -89,198 +109,42 @@ class _Solver:
         p.setCachePath(str(ruta / "cache"))
         p.setPersistentCookiesPolicy(
             QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
-        ua = p.httpUserAgent()
-        if "QtWebEngine" in ua:
-            p.setHttpUserAgent(
-                " ".join(tok for tok in ua.split()
-                         if not tok.startswith("QtWebEngine")))
+        p.setHttpUserAgent(_strip_qt_ua(p.httpUserAgent()))
         self._profile = p
         return p
 
-    def _poll_wait(self, check, timeout_s):
-        """Bloqueja fins check() retorna True o timeout. GC-safe per PySide6."""
+    def _poll_wait(self, check, timeout_s: float) -> bool:
+        """Espera fins que check() és cert o fins al timeout. Retorna si ho és."""
         from PySide6.QtCore import QEventLoop
 
         loop = QEventLoop()
         timer = QTimer()
         timer.setSingleShot(True)
         timer.timeout.connect(loop.quit)
-        self._poll_loop = loop
-        self._poll_timer = timer
-        _gc.disable()
+        deadline = time.monotonic() + timeout_s
         try:
-            deadline = time.monotonic() + timeout_s
             while time.monotonic() < deadline:
                 if check():
                     return True
                 timer.start(_POLL_MS)
                 loop.exec()
         finally:
-            _gc.enable()
             timer.stop()
-            self._poll_loop = None
-            self._poll_timer = None
-        return False
+        return check()
 
-    def solve(self, url: str, **kwargs) -> dict[str, str]:
-        login = kwargs.get("login")
-        with self._serial:
-            if not login and self._cached and \
-               (time.monotonic() - self._cache_time) < _CACHE_TTL_S:
-                return dict(self._cached)
+    def _js_sync(self, expr: str, timeout: float = 8.0):
+        """Avalua JS i espera el resultat. Retorna None si no arriba."""
+        box: list = [None]
+        self._page.runJavaScript(expr, lambda v: box.__setitem__(0, v))
+        self._poll_wait(lambda: box[0] is not None, timeout)
+        return box[0]
 
-            from PySide6.QtCore import QThread
-            from PySide6.QtWidgets import QApplication
-
-            app = QApplication.instance()
-            if app is None:
-                return {}
-
-            if QThread.currentThread() is app.thread():
-                return self._do_solve(url, login=login)
-
-            event = threading.Event()
-            result: list[dict[str, str]] = [{}]
-
-            def _run_on_main() -> None:
-                result[0] = self._do_solve(url, login=login)
-                event.set()
-
-            timeout = _CF_TIMEOUT_S + _LOGIN_TIMEOUT_S + 5 if login \
-                else _CF_TIMEOUT_S + 5
-            QCoreApplication.postEvent(
-                self._receiver, _CallEvent(_run_on_main))
-            event.wait(timeout=timeout)
-            return result[0]
-
-    def _do_solve(self, url: str, *, login=None) -> dict[str, str]:
-        from PySide6.QtCore import QUrl
-        from PySide6.QtWebEngineCore import QWebEnginePage
-        from PySide6.QtWebEngineWidgets import QWebEngineView
-
-        profile = self._ensure_profile()
-        cookies: dict[str, str] = {}
-        solved = False
-        ua = profile.httpUserAgent()
-
-        print(f"[cf_solver] resolent {url} …", file=sys.stderr)
-
-        def on_cookie(cookie) -> None:
-            nonlocal solved
-            name = bytes(cookie.name()).decode("utf-8", errors="replace")
-            value = bytes(cookie.value()).decode("utf-8", errors="replace")
-            cookies[name] = value
-            if name == "cf_clearance":
-                solved = True
-
-        self._on_cookie = on_cookie
-        store = profile.cookieStore()
-        store.cookieAdded.connect(on_cookie)
-
-        page = QWebEnginePage(profile)
-        view = QWebEngineView()
-        view.setPage(page)
-        view.resize(640, 480)
-        view.move(-10000, -10000)
-        view.show()
-        page.load(QUrl(url))
-
-        self._poll_wait(lambda: solved, _CF_TIMEOUT_S)
-
-        has_cf = "cf_clearance" in cookies
-        print(f"[cf_solver] CF: {len(cookies)} cookies, "
-              f"cf_clearance={'sí' if has_cf else 'no'}", file=sys.stderr)
-
-        if login:
-            username, password = login
-            cookies.update(
-                self._do_login(page, username, password))
-
-        store.cookieAdded.disconnect(on_cookie)
-        self._on_cookie = None
-        page.setUrl(QUrl("about:blank"))
-        view.close()
-        view.deleteLater()
-        page.deleteLater()
-
-        if cookies:
-            cookies["__cf_ua__"] = ua
-            self._cached = dict(cookies)
-            self._cache_time = time.monotonic()
-
-        return cookies
-
-    def _do_login(self, page, username: str, password: str) -> dict[str, str]:
-        """Fa login via XHR des de dins la pàgina (mateix TLS fingerprint)."""
-        u_json = json.dumps(username)
-        p_json = json.dumps(password)
-
-        js = f"""
-        (function() {{
-            var xhr = new XMLHttpRequest();
-            xhr.open('POST', '/ajax/aj_login_usuario.php', true);
-            xhr.setRequestHeader('Content-Type',
-                                 'application/x-www-form-urlencoded');
-            xhr.setRequestHeader('x-requested-with', 'XMLHttpRequest');
-            xhr.onload = function() {{
-                document.title = '__XRLOGIN__:' + JSON.stringify(
-                    {{s: xhr.status, t: xhr.responseText}});
-            }};
-            xhr.onerror = function() {{
-                document.title = '__XRLOGIN__:' + JSON.stringify(
-                    {{s: -1, t: 'XHR error'}});
-            }};
-            var u = encodeURIComponent({u_json});
-            var p = encodeURIComponent({p_json});
-            xhr.send('usuario=' + u + '&contrasena=' + p + '&');
-        }})();
-        """
-
-        print("[cf_solver] login XHR …", file=sys.stderr)
-
-        login_result = [None]
-
-        def _on_title(title):
-            if title.startswith("__XRLOGIN__:"):
-                try:
-                    login_result[0] = json.loads(title[12:])
-                except Exception:  # noqa: BLE001
-                    pass
-
-        self._on_load = _on_title
-        page.titleChanged.connect(_on_title)
-        page.runJavaScript(js)
-
-        result: dict[str, str] = {}
-        self._poll_wait(lambda: login_result[0] is not None, _LOGIN_TIMEOUT_S)
-
-        try:
-            page.titleChanged.disconnect(_on_title)
-        except Exception:  # noqa: BLE001
-            pass
-        self._on_load = None
-
-        if login_result[0] is not None:
-            r = login_result[0]
-            status_code = int(r.get("s", 0))
-            text = str(r.get("t", ""))
-            print(f"[cf_solver] login HTTP {status_code}, "
-                  f"resp={text[:80]!r}", file=sys.stderr)
-            if status_code == 200 and "&usuario=" in text:
-                result["__cf_login_ok__"] = "1"
-                result["__cf_login_text__"] = text
-
-        if not result:
-            print("[cf_solver] login no reeixit", file=sys.stderr)
-
-        return result
-
-    # --- Persistent page + XHR proxy ------------------------------------------
-
-    def _ensure_page(self, base_url: str) -> None:
-        """Persistent page amb CF resolt. Reutilitza si ja existeix."""
+    def _ensure_page(self) -> None:
+        """Crea la pàgina persistent amb el challenge resolt. Idempotent."""
         if self._page is not None and self._page_ready:
             return
+        if self._base_url is None:
+            raise _SolverError("base_url no fixada")
 
         self._destroy_page()
 
@@ -289,27 +153,20 @@ class _Solver:
         from PySide6.QtWebEngineWidgets import QWebEngineView
 
         profile = self._ensure_profile()
-        solved = False
         load_count = [0]
+        solved = [False]
 
-        print(f"[cf_solver] pàgina persistent per {base_url} …",
-              file=sys.stderr)
-
-        def on_cookie(cookie):
-            nonlocal solved
+        def on_cookie(cookie) -> None:
             name = bytes(cookie.name()).decode("utf-8", errors="replace")
             value = bytes(cookie.value()).decode("utf-8", errors="replace")
             self._page_cookies[name] = value
             if name == "cf_clearance":
-                solved = True
+                solved[0] = True
 
-        def on_load(ok):
+        def on_load(_ok) -> None:
             load_count[0] += 1
-            print(f"[cf_solver] loadFinished #{load_count[0]} ok={ok}",
-                  file=sys.stderr)
 
         self._on_cookie = on_cookie
-        self._on_load = on_load
         store = profile.cookieStore()
         store.cookieAdded.connect(on_cookie)
 
@@ -320,38 +177,38 @@ class _Solver:
         view.resize(640, 480)
         view.move(-10000, -10000)
         view.show()
-        page.load(QUrl(base_url))
 
+        warm = self._base_url.rstrip("/") + _WARM_PATH
+        print(f"[cf_solver] warmup {warm} …", file=sys.stderr)
+        page.load(QUrl(warm))
         start = time.monotonic()
 
-        def _page_loaded():
-            if solved:
+        def _loaded() -> bool:
+            if solved[0]:
                 return True
-            if load_count[0] > 0 and (time.monotonic() - start) > 5:
-                print("[cf_solver] pàgina carregada sense CF challenge",
-                      file=sys.stderr)
-                return True
-            return False
+            # Sense challenge, n'hi ha prou que la pàgina hagi carregat.
+            return load_count[0] > 0 and (time.monotonic() - start) > 4
 
-        self._poll_wait(_page_loaded, _CF_TIMEOUT_S)
-
-        if solved:
-            loads_before = load_count[0]
-            self._poll_wait(lambda: load_count[0] > loads_before, 15)
-            if load_count[0] > loads_before:
-                print("[cf_solver] pàgina post-CF carregada", file=sys.stderr)
-            else:
-                print("[cf_solver] AVÍS: post-CF loadFinished no rebut",
-                      file=sys.stderr)
-
+        got = self._poll_wait(_loaded, _CF_TIMEOUT_S)
         page.loadFinished.disconnect(on_load)
-        self._on_load = None
 
-        page_url = page.url().toString()
+        if not got:
+            print("[cf_solver] warmup TIMEOUT", file=sys.stderr)
+            self._destroy_page()
+            raise _SolverError("Cloudflare no s'ha resolt (timeout)")
+
+        if solved[0]:
+            before = load_count[0]
+            page.loadFinished.connect(on_load)
+            if self._poll_wait(lambda: load_count[0] > before, 15):
+                print("[cf_solver] post-CF carregat", file=sys.stderr)
+            else:
+                print("[cf_solver] AVÍS: post-CF no carregat", file=sys.stderr)
+            page.loadFinished.disconnect(on_load)
+
         has_cf = "cf_clearance" in self._page_cookies
-        print(f"[cf_solver] persistent: {len(self._page_cookies)} cookies, "
-              f"cf_clearance={'sí' if has_cf else 'no'}, "
-              f"url={page_url}", file=sys.stderr)
+        print(f"[cf_solver] page ready, {len(self._page_cookies)} cookies, "
+              f"cf_clearance={'sí' if has_cf else 'no'}", file=sys.stderr)
 
         self._page = page
         self._view = view
@@ -360,135 +217,193 @@ class _Solver:
     def _destroy_page(self) -> None:
         if self._on_cookie is not None:
             try:
-                store = self._ensure_profile().cookieStore()
-                store.cookieAdded.disconnect(self._on_cookie)
+                self._ensure_profile().cookieStore().cookieAdded.disconnect(
+                    self._on_cookie)
             except Exception:  # noqa: BLE001
                 pass
             self._on_cookie = None
         if self._page is not None:
             from PySide6.QtCore import QUrl
             self._page.setUrl(QUrl("about:blank"))
-            self._view.close()
-            self._view.deleteLater()
+            if self._view is not None:
+                self._view.close()
+                self._view.deleteLater()
             self._page.deleteLater()
-            self._page = None
-            self._view = None
+        self._page = None
+        self._view = None
         self._page_ready = False
         self._page_cookies = {}
 
     def _inject_cookies(self, cookies: dict) -> None:
-        """Inject cookies into the browser's cookie store."""
         if not cookies or self._page is None:
             return
-        from PySide6.QtCore import QUrl
         from PySide6.QtNetwork import QNetworkCookie
 
         store = self._ensure_profile().cookieStore()
         origin = self._page.url()
         for name, value in cookies.items():
-            if name.startswith("__") or not name:
+            if not name:
                 continue
-            c = QNetworkCookie(name.encode("utf-8"), value.encode("utf-8"))
+            c = QNetworkCookie(name.encode("utf-8"), str(value).encode("utf-8"))
             c.setPath("/")
             store.setCookie(c, origin)
 
     def _make_relative(self, url: str) -> str:
-        """Absolute URL → relative for same-origin XHR."""
         if not url.startswith("http"):
             return url
-        from urllib.parse import urlparse
         pr = urlparse(url)
-        if self._page:
+        if self._page is not None:
             pp = urlparse(self._page.url().toString())
-            def _strip(h):
-                return h[4:] if h.startswith("www.") else h
-            if _strip(pr.netloc) == _strip(pp.netloc):
-                p = pr.path or "/"
+            strip = lambda h: h[4:] if h.startswith("www.") else h  # noqa: E731
+            if strip(pr.netloc) == strip(pp.netloc):
+                path = pr.path or "/"
                 if pr.query:
-                    p += "?" + pr.query
-                return p
+                    path += "?" + pr.query
+                return path
         return url
+
+    # --- API pública (qualsevol fil) ---------------------------------------
+
+    def _on_main(self, fn, timeout: float):
+        from PySide6.QtCore import QThread
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        if app is None:
+            raise _SolverError("no hi ha QApplication")
+        if QThread.currentThread() is app.thread():
+            return fn()
+
+        event = threading.Event()
+        box: list = [None]
+
+        def _run() -> None:
+            try:
+                box[0] = fn()
+            finally:
+                event.set()
+
+        QCoreApplication.postEvent(self._receiver, _CallEvent(_run))
+        if not event.wait(timeout=timeout):
+            raise _SolverError("timeout esperant el fil de GUI")
+        return box[0]
+
+    def solve(self, url: str, **kwargs) -> dict[str, str]:
+        """Assegura la pàgina amb CF resolt i, opcionalment, fa el login.
+
+        Retorna les cookies (inclòs ``__cf_ua__``) o ``{}`` si falla.
+        """
+        login = kwargs.get("login")
+        with self._serial:
+            try:
+                return self._on_main(
+                    lambda: self._do_solve(url, login=login),
+                    _CF_TIMEOUT_S + _LOGIN_TIMEOUT_S + 20)
+            except _SolverError as exc:
+                print(f"[cf_solver] solve: {exc}", file=sys.stderr)
+                return {}
+
+    def _do_solve(self, url: str, *, login=None) -> dict[str, str]:
+        p = urlparse(url)
+        if p.scheme and p.netloc:
+            self._base_url = f"{p.scheme}://{p.netloc}"
+        try:
+            self._ensure_page()
+        except _SolverError as exc:
+            print(f"[cf_solver] {exc}", file=sys.stderr)
+            return {}
+
+        ua = self._ensure_profile().httpUserAgent()
+
+        if login:
+            ok, text = self._do_login(*login)
+            if not ok:
+                print(f"[cf_solver] login fallat: {text[:120]!r}",
+                      file=sys.stderr)
+                return {}
+            print("[cf_solver] login OK", file=sys.stderr)
+            return {"__cf_ua__": ua, "__cf_login_ok__": "1",
+                    "__cf_login_text__": text, **dict(self._page_cookies)}
+
+        return {"__cf_ua__": ua, **dict(self._page_cookies)}
+
+    def _do_login(self, username: str, password: str) -> tuple[bool, str]:
+        js = (
+            "window.__VOLGIN={status:0,text:'',ready:0};"
+            "(function(){var st=window.__VOLGIN;var x=new XMLHttpRequest();"
+            "x.open('POST','/ajax/aj_login_usuario.php',true);"
+            "x.setRequestHeader('Content-Type',"
+            "'application/x-www-form-urlencoded');"
+            "x.setRequestHeader('x-requested-with','XMLHttpRequest');"
+            "x.onload=function(){st.status=x.status;st.text=x.responseText;"
+            "st.ready=1;};"
+            "x.onerror=function(){st.status=-1;st.text='XHR error';st.ready=1;};"
+            "x.send('usuario='+encodeURIComponent(" + json.dumps(username) + ")"
+            "+'&contrasena='+encodeURIComponent(" + json.dumps(password) + ")"
+            "+'&');})();"
+        )
+        self._page.runJavaScript(js)
+        ready = self._poll_wait(
+            lambda: int(self._js_sync(
+                "window.__VOLGIN&&window.__VOLGIN.ready", 2.0) or 0) == 1,
+            _LOGIN_TIMEOUT_S)
+        if not ready:
+            return False, "timeout"
+        status = int(self._js_sync("window.__VOLGIN.status") or 0)
+        text = str(self._js_sync("window.__VOLGIN.text") or "")
+        return status == 200 and "&usuario=" in text, text
 
     def request(self, method: str, url: str, *, data=None, headers=None,
                 files=None, cookies=None, timeout: float = 30.0) -> dict:
-        """Petició HTTP via XHR a la pàgina persistent."""
+        """Petició HTTP via fetch dins la pàgina persistent."""
         with self._serial:
-            from PySide6.QtCore import QThread
-            from PySide6.QtWidgets import QApplication
+            try:
+                return self._on_main(
+                    lambda: self._do_request(
+                        method, url, data=data, headers=headers, files=files,
+                        cookies=cookies, timeout=timeout),
+                    _CF_TIMEOUT_S + timeout + 20)
+            except _SolverError as exc:
+                print(f"[cf_solver] request: {exc}", file=sys.stderr)
+                return {"status": -1, "content": b"", "error": str(exc)}
 
-            app = QApplication.instance()
-            if app is None:
-                return {"status": -1, "content": b"", "cookies": {}}
-
-            if QThread.currentThread() is app.thread():
-                return self._do_request(method, url, data=data,
-                                        headers=headers, files=files,
-                                        cookies=cookies, timeout=timeout)
-
-            event = threading.Event()
-            result = [{"status": -1, "content": b"", "cookies": {}}]
-
-            def _run():
-                result[0] = self._do_request(method, url, data=data,
-                                             headers=headers, files=files,
-                                             cookies=cookies, timeout=timeout)
-                event.set()
-
-            QCoreApplication.postEvent(
-                self._receiver, _CallEvent(_run))
-            event.wait(timeout=_CF_TIMEOUT_S + timeout + 30)
-            return result[0]
-
-    def _do_request(self, method: str, url: str, *, data=None,
-                    headers=None, files=None, cookies=None,
-                    timeout: float = 30.0) -> dict:
-        from urllib.parse import urlparse
-
-        if self._base_url is None:
-            p = urlparse(url)
+    def _do_request(self, method: str, url: str, *, data=None, headers=None,
+                    files=None, cookies=None, timeout: float = 30.0,
+                    retry: bool = True) -> dict:
+        p = urlparse(url)
+        if self._base_url is None and p.scheme and p.netloc:
             self._base_url = f"{p.scheme}://{p.netloc}"
-
-        self._ensure_page(self._base_url)
-
-        if self._page is not None:
-            actual = self._page.url().toString()
-            ap = urlparse(actual)
-            if ap.netloc:
-                self._base_url = f"{ap.scheme}://{ap.netloc}"
-            elif actual in ("about:blank", ""):
-                print("[cf_solver] pàgina a about:blank, recreant…",
-                      file=sys.stderr)
-                self._page_ready = False
-                self._ensure_page(self._base_url)
+        try:
+            self._ensure_page()
+        except _SolverError as exc:
+            return {"status": -1, "content": b"", "error": str(exc)}
 
         if cookies:
             self._inject_cookies(cookies)
 
         result = self._do_xhr(method, url, data, headers, files, timeout)
 
-        if result["status"] == 403:
-            print("[cf_solver] XHR 403, re-resolent CF…", file=sys.stderr)
-            self._page_ready = False
-            self._ensure_page(self._base_url)
+        if result["status"] == 403 and retry:
+            print("[cf_solver] 403, re-resolent el challenge…", file=sys.stderr)
+            time.sleep(_RETRY_BACKOFF_S)
+            self._destroy_page()
+            try:
+                self._ensure_page()
+            except _SolverError as exc:
+                return {"status": -1, "content": b"", "error": str(exc)}
             if cookies:
                 self._inject_cookies(cookies)
-            result = self._do_xhr(method, url, data, headers, files, timeout)
+            result = self._do_xhr(method, url, data, headers, files, timeout,
+                                  retry=False)
 
         result["cookies"] = dict(self._page_cookies)
         return result
 
     def _do_xhr(self, method: str, url: str, data, headers: dict | None,
-                files: dict | None, timeout: float) -> dict:
-        import base64 as b64mod
-
-        page = self._page
+                files: dict | None, timeout: float, retry: bool = True) -> dict:
         rel_url = self._make_relative(url)
         timeout_ms = int(timeout * 1000)
 
-        _FORBIDDEN = frozenset((
-            "cookie", "host", "connection", "content-length",
-            "origin", "referer", "user-agent", "accept-encoding",
-        ))
         h_obj: dict[str, str] = {}
         for hn, hv in (headers or {}).items():
             hl = hn.lower()
@@ -502,177 +417,115 @@ class _Solver:
             body_js = self._build_formdata_js(data, files)
             fetch_body = "fd"
         elif data is not None:
-            if isinstance(data, dict):
-                from urllib.parse import urlencode
-                encoded = urlencode(data)
-            else:
-                encoded = str(data)
-            body_js = ""
-            fetch_body = json.dumps(encoded)
+            encoded = urlencode(data) if isinstance(data, dict) else str(data)
+            body_js, fetch_body = "", json.dumps(encoded)
         else:
-            body_js = ""
-            fetch_body = "null"
+            body_js, fetch_body = "", "null"
 
-        _CK = 2000
-
-        b64_encode_js = (
-            "var a=new Uint8Array(buf);"
-            "var p=[];for(var i=0;i<a.length;i+=32768)"
+        var = "__VOXR"
+        js = (
+            f"window.{var}={{status:0,ready:0,err:null,b64:''}};"
+            "(function(){var st=window." + var + ";"
+            + body_js +
+            "var ctrl=new AbortController();"
+            f"var tid=setTimeout(function(){{ctrl.abort();}},{timeout_ms});"
+            f"fetch({json.dumps(rel_url)},{{method:{json.dumps(method)},"
+            f"headers:{json.dumps(h_obj)},body:{fetch_body},"
+            "credentials:'same-origin',signal:ctrl.signal})"
+            ".then(function(r){st.status=r.status;return r.arrayBuffer();})"
+            ".then(function(b){var a=new Uint8Array(b);var p=[];"
+            "for(var i=0;i<a.length;i+=32768)"
             "p.push(String.fromCharCode.apply(null,"
             "a.subarray(i,Math.min(i+32768,a.length))));"
-            "var b64=btoa(p.join(''));"
-        )
-
-        chunk_send_js = (
-            f"var CK={_CK};"
-            "var n=Math.ceil(b64.length/CK)||1;"
-            "var ci=0;"
-            "function _nx(){"
-            "if(ci<n){"
-            "document.title='__XRC:'+ci+':'+n+':'+__s+':'"
-            "+b64.substring(ci*CK,(ci+1)*CK);"
-            "ci++;setTimeout(_nx,1);"
-            "}}"
-            "_nx();"
-        )
-
-        js = (
-            "(function(){"
-            f"{body_js}"
-            f"var ctrl=new AbortController();"
-            f"var tid=setTimeout(function(){{ctrl.abort();}},{timeout_ms});"
-            "var __s=0;"
-            f"fetch({json.dumps(rel_url)},{{"
-            f"method:{json.dumps(method)},"
-            f"headers:{json.dumps(h_obj)},"
-            f"body:{fetch_body},"
-            "credentials:'same-origin',"
-            "signal:ctrl.signal"
-            "}).then(function(r){"
-            "__s=r.status;"
-            "return r.arrayBuffer();"
-            "}).then(function(buf){"
-            f"{b64_encode_js}"
-            "clearTimeout(tid);"
-            f"{chunk_send_js}"
-            "}).catch(function(e){"
-            "clearTimeout(tid);"
-            "document.title='__XRE:'+String(e);"
-            "});"
+            "st.b64=btoa(p.join(''));clearTimeout(tid);st.ready=1;})"
+            ".catch(function(e){clearTimeout(tid);st.err=String(e);st.ready=1;});"
             "})();"
         )
 
-        page_url = page.url().toString()
-        print(f"[cf_solver] fetch {method} {rel_url[:80]} "
-              f"(page={page_url[:60]})", file=sys.stderr)
+        print(f"[cf_solver] {method} {rel_url[:90]}", file=sys.stderr)
+        self._page.runJavaScript(js)
 
-        xr_chunks: dict[int, str] = {}
-        xr_meta: list[int | None] = [None, None]
-        xr_error = [None]
+        status = None
+        deadline = time.monotonic() + timeout + 5
+        while time.monotonic() < deadline:
+            state = self._js_sync(
+                f"(function(){{var s=window.{var};"
+                "return s?[s.status,s.ready,s.err?1:0]:[-1,0,0];})()", 3.0)
+            if state and int(state[1]) == 1:
+                if int(state[2]):
+                    err = self._js_sync(f"window.{var}.err", 3.0)
+                    print(f"[cf_solver] fetch error: {err}", file=sys.stderr)
+                status = int(state[0])
+                break
 
-        def _on_title(title):
-            if title.startswith("__XRC:"):
-                parts = title[6:].split(":", 3)
-                if len(parts) == 4:
-                    xr_chunks[int(parts[0])] = parts[3]
-                    xr_meta[0] = int(parts[1])
-                    xr_meta[1] = int(parts[2])
-            elif title.startswith("__XRE:"):
-                xr_error[0] = title[6:]
+        if status is None:
+            print(f"[cf_solver] {method} TIMEOUT", file=sys.stderr)
+            return {"status": 0, "content": b""}
 
-        def _xr_done():
-            if xr_error[0] is not None:
-                return True
-            return xr_meta[0] is not None and len(xr_chunks) >= xr_meta[0]
-
-        self._on_load = _on_title
-        page.titleChanged.connect(_on_title)
-        page.runJavaScript(js)
-
-        status = 0
-        completed = False
-
-        self._poll_wait(_xr_done, timeout + 2)
-
+        total = int(self._js_sync(f"window.{var}.b64.length", 5.0) or 0)
+        parts = [
+            self._js_sync(f"window.{var}.b64.substr({i},{_READ_SLICE})", 10.0) or ""
+            for i in range(0, total, _READ_SLICE)
+        ]
         try:
-            page.titleChanged.disconnect(_on_title)
-        except Exception:  # noqa: BLE001
-            pass
-        self._on_load = None
-
-        b64_data = ""
-        if xr_error[0] is not None:
-            print(f"[cf_solver] fetch error: {xr_error[0]}", file=sys.stderr)
-        elif xr_meta[0] is not None and len(xr_chunks) >= xr_meta[0]:
-            status = xr_meta[1] or 0
-            b64_data = "".join(xr_chunks[i] for i in range(xr_meta[0]))
-            completed = True
-
-        try:
-            content = b64mod.b64decode(b64_data) if b64_data else b""
+            content = _b64.b64decode("".join(parts)) if total else b""
         except Exception:  # noqa: BLE001
             content = b""
 
-        if not completed:
-            print(f"[cf_solver] fetch {method} TIMEOUT (no title signal)",
-                  file=sys.stderr)
-        print(f"[cf_solver] fetch {method} → {status}, "
-              f"{len(content)} bytes", file=sys.stderr)
-
-        page.runJavaScript("document.title='ecooparts';")
-
+        print(f"[cf_solver] {method} → {status}, {len(content)} bytes",
+              file=sys.stderr)
         return {"status": status, "content": content}
 
     def _build_formdata_js(self, data, files: dict) -> str:
-        import base64 as b64mod
-
         lines = ["var fd=new FormData();"]
         for field, (fname, content, ctype) in files.items():
-            b64 = b64mod.b64encode(content).decode("ascii")
+            enc = _b64.b64encode(content).decode("ascii")
             lines.append(
-                f"(function(){{var b=atob({json.dumps(b64)});"
-                f"var a=new Uint8Array(b.length);"
-                f"for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);"
-                f"fd.append({json.dumps(field)},"
-                f"new Blob([a],{{type:{json.dumps(ctype)}}}),{json.dumps(fname)});"
-                f"}})();"
+                f"(function(){{var b=atob({json.dumps(enc)});"
+                "var a=new Uint8Array(b.length);"
+                "for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);"
+                f"fd.append({json.dumps(field)},new Blob([a],"
+                f"{{type:{json.dumps(ctype)}}}),{json.dumps(fname)});}})();"
             )
         if isinstance(data, dict):
             for name, value in data.items():
-                lines.append(
-                    f"fd.append({json.dumps(name)},{json.dumps(str(value))});")
+                lines.append(f"fd.append({json.dumps(name)},"
+                             f"{json.dumps(str(value))});")
         return "".join(lines)
 
 
+# --- API de mòdul -----------------------------------------------------------
+
 def setup() -> None:
-    """Registra el requester XHR a ``ec.set_cf_requester``. Cridar des de app.py."""
+    """Registra solver i requester a client.py. Cridar des de app.py."""
     global _instance
     if not _webengine_ok():
+        print("[cf_solver] QtWebEngine no disponible, s'usa curl_cffi",
+              file=sys.stderr)
         return
     _instance = _Solver()
 
     import recomotor_conectors.marketplaces.ecooparts.client as ec
+    ec.set_cf_solver(_solve)
     ec.set_cf_requester(_requester)
 
 
 def _requester(method: str, url: str, **kwargs) -> dict:
-    """Fa peticions HTTP via XHR a la pàgina persistent de QtWebEngine."""
     if _instance is None:
-        return {"status": -1, "content": b"", "cookies": {}}
+        return {"status": -1, "content": b"", "error": "solver no inicialitzat"}
     try:
         return _instance.request(method, url, **kwargs)
     except Exception as exc:  # noqa: BLE001
         print(f"[cf_solver] request excepció: {exc}", file=sys.stderr)
-        return {"status": -1, "content": b"", "cookies": {}}
+        return {"status": -1, "content": b"", "error": str(exc)}
 
 
 def _solve(url: str, **kwargs) -> dict[str, str]:
     if _instance is None:
-        print("[cf_solver] _instance és None, solver no inicialitzat",
-              file=sys.stderr)
+        print("[cf_solver] solver no inicialitzat", file=sys.stderr)
         return {}
     try:
         return _instance.solve(url, **kwargs)
     except Exception as exc:  # noqa: BLE001
-        print(f"[cf_solver] excepció: {exc}", file=sys.stderr)
+        print(f"[cf_solver] solve excepció: {exc}", file=sys.stderr)
         return {}
